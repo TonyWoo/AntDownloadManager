@@ -2,6 +2,8 @@
 #include "app.h"
 #include "resource.h"
 #include "ui/main_window.h"
+#include "ui/sidebar_ctrl.h"
+#include "ui/task_list.h"
 #include "ui/block_map_ctrl.h"
 #include "ui/thread_view_ctrl.h"
 #include "ui/speed_graph_ctrl.h"
@@ -10,7 +12,6 @@
 #include <ole2.h>
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR lpCmdLine, int nCmdShow) {
-    /* Single-instance check */
     HANDLE hMutex = CreateMutexW(NULL, TRUE, L"Local\\AntDownloadManager_SingleInstance_Mutex");
     if (hMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
         HWND hExisting = FindWindowW(ANT_MAIN_WND_CLASS, NULL);
@@ -31,6 +32,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR lpCmdLin
 
     ant_app_init(hInstance);
 
+    ant_sidebar_register(hInstance);
+    ant_task_list_register(hInstance);
     ant_block_map_register(hInstance);
     ant_thread_view_register(hInstance);
     ant_speed_graph_register(hInstance);
@@ -49,12 +52,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR lpCmdLin
     ShowWindow(hwndMain, nCmdShow);
     UpdateWindow(hwndMain);
 
-    /* Global keyboard accelerator for Ctrl+N */
-    ACCEL accels[1];
+    /* Global keyboard accelerators: Ctrl+N (New Task), Ctrl+T (Toggle Dark/Light Theme) */
+    ACCEL accels[2];
     accels[0].fVirt = FCONTROL | FVIRTKEY;
     accels[0].key = 'N';
     accels[0].cmd = IDM_FILE_NEW;
-    HACCEL hAccel = CreateAcceleratorTableW(accels, 1);
+    accels[1].fVirt = FCONTROL | FVIRTKEY;
+    accels[1].key = 'T';
+    accels[1].cmd = IDM_VIEW_THEME_TOGGLE;
+    HACCEL hAccel = CreateAcceleratorTableW(accels, 2);
 
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {

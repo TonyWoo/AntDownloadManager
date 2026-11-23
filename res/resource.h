@@ -21,12 +21,16 @@
 #define IDM_VIEW_BASKET         1201
 #define IDM_VIEW_TOPMOST_BASKET 1202
 #define IDM_VIEW_SHOW_MAIN      1203
+#define IDM_VIEW_THEME_LIGHT    1204
+#define IDM_VIEW_THEME_DARK     1205
+#define IDM_VIEW_THEME_TOGGLE   1206
+#define IDM_VIEW_MENU_POPUP     1207
 
 #define IDM_HELP_ABOUT          1301
 
 /* Control IDs */
 #define IDC_TOOLBAR             2001
-#define IDC_CAT_TREE            2002
+#define IDC_SIDEBAR             2002
 #define IDC_TASK_LIST           2003
 #define IDC_DETAIL_TAB          2004
 #define IDC_BLOCK_MAP           2005

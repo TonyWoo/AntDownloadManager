@@ -1,6 +1,8 @@
 #include "app.h"
 #include "core/engine.h"
 #include "core/storage.h"
+#include "ui/theme.h"
+#include "ui/gfx.h"
 #include "resource.h"
 
 AntApp g_app;
@@ -36,6 +38,8 @@ void ant_app_init(HINSTANCE hInst) {
                                   DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                                   CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas");
 
+    ant_gfx_init();
+    ant_theme_init();
     ant_engine_init();
 }
 
@@ -65,6 +69,8 @@ void ant_app_shutdown(void) {
     g_app.task_count = 0;
 
     ant_engine_shutdown();
+    ant_theme_shutdown();
+    ant_gfx_shutdown();
 
     if (g_app.hFontUI) DeleteObject(g_app.hFontUI);
     if (g_app.hFontBold) DeleteObject(g_app.hFontBold);

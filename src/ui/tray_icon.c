@@ -1,4 +1,5 @@
 #include "ui/tray_icon.h"
+#include "ui/theme.h"
 #include "app.h"
 #include "resource.h"
 #include "util/url_parser.h"
@@ -74,6 +75,8 @@ void ant_tray_show_context_menu(HWND hwndMain) {
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hMenu, MF_STRING | (g_app.basket_visible ? MF_CHECKED : 0),
                 IDM_VIEW_BASKET, L"显示悬浮蚂蚁篮");
+    AppendMenuW(hMenu, MF_STRING, IDM_VIEW_THEME_TOGGLE,
+                ant_theme_is_dark() ? L"切换为浅色经典风格" : L"切换为深色现代扁平风");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hMenu, MF_STRING, IDM_TASK_START_ALL, L"全部开始");
     AppendMenuW(hMenu, MF_STRING, IDM_TASK_PAUSE_ALL, L"全部暂停");

@@ -1,4 +1,5 @@
 #include "ui/new_task_dlg.h"
+#include "ui/theme.h"
 #include "app.h"
 #include "resource.h"
 #include "util/url_parser.h"
@@ -25,7 +26,6 @@ static void read_clipboard_url(wchar_t *out, size_t cap) {
     if (h) {
         const wchar_t *txt = (const wchar_t *)GlobalLock(h);
         if (txt && ant_is_http_url(txt)) {
-            /* Take first line only */
             size_t i = 0;
             while (txt[i] && txt[i] != L'\r' && txt[i] != L'\n' && i + 1 < cap) {
                 out[i] = txt[i];
@@ -65,11 +65,15 @@ static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             st = (NewDlgState *)cs->lpCreateParams;
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)st);
 
+            ant_theme_apply_titlebar(hwnd, ant_theme_is_dark());
+
             HINSTANCE hi = g_app.hInstance;
-            int y = 14;
+            int y = 16;
             int lbl_w = 88;
-            int edit_x = 104;
-            int edit_w = 376;
+            int edit_x = 106;
+            int edit_w = 374;
+            DWORD edit_ex = ant_theme_is_dark() ? 0 : WS_EX_CLIENTEDGE;
+            DWORD edit_st = WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL | (ant_theme_is_dark() ? WS_BORDER : 0);
 
             #define ADD_LABEL(text, yy) do { \
                 HWND hl = CreateWindowExW(0, L"STATIC", (text), WS_CHILD | WS_VISIBLE | SS_RIGHT, \
@@ -78,26 +82,23 @@ static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             } while (0)
 
             ADD_LABEL(L"下载链接:", y);
-            st->hwndUrl = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", st->params->url,
-                                          WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+            st->hwndUrl = CreateWindowExW(edit_ex, L"EDIT", st->params->url, edit_st,
                                           edit_x, y, edit_w, 24, hwnd, (HMENU)IDC_NEW_URL, hi, NULL);
             SendMessageW(st->hwndUrl, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
 
             y += 34;
             ADD_LABEL(L"保存目录:", y);
-            st->hwndDir = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", st->params->save_dir,
-                                          WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
-                                          edit_x, y, edit_w - 78, 24, hwnd, (HMENU)IDC_NEW_DIR, hi, NULL);
+            st->hwndDir = CreateWindowExW(edit_ex, L"EDIT", st->params->save_dir, edit_st,
+                                          edit_x, y, edit_w - 80, 24, hwnd, (HMENU)IDC_NEW_DIR, hi, NULL);
             SendMessageW(st->hwndDir, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
             HWND hBrowse = CreateWindowExW(0, L"BUTTON", L"浏览...",
-                                           WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                                           WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
                                            edit_x + edit_w - 72, y, 72, 24, hwnd, (HMENU)IDC_NEW_BROWSE, hi, NULL);
             SendMessageW(hBrowse, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
 
             y += 34;
             ADD_LABEL(L"另存文件名:", y);
-            st->hwndFile = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", st->params->filename,
-                                           WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+            st->hwndFile = CreateWindowExW(edit_ex, L"EDIT", st->params->filename, edit_st,
                                            edit_x, y, edit_w, 24, hwnd, (HMENU)IDC_NEW_FILENAME, hi, NULL);
             SendMessageW(st->hwndFile, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
 
@@ -118,12 +119,11 @@ static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
 
             HWND hLimLbl = CreateWindowExW(0, L"STATIC", L"限速 (KB/s, 0=不限):",
                                            WS_CHILD | WS_VISIBLE | SS_RIGHT,
-                                           edit_x + 114, y + 3, 140, 20, hwnd, NULL, hi, NULL);
+                                           edit_x + 112, y + 3, 140, 20, hwnd, NULL, hi, NULL);
             SendMessageW(hLimLbl, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
 
-            st->hwndLimit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"0",
-                                            WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_NUMBER,
-                                            edit_x + 260, y, 116, 24, hwnd, (HMENU)IDC_NEW_LIMIT, hi, NULL);
+            st->hwndLimit = CreateWindowExW(edit_ex, L"EDIT", L"0", edit_st | ES_NUMBER,
+                                            edit_x + 258, y, 116, 24, hwnd, (HMENU)IDC_NEW_LIMIT, hi, NULL);
             SendMessageW(st->hwndLimit, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
 
             y += 36;
@@ -133,14 +133,14 @@ static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             SendMessageW(st->hwndAuto, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
             SendMessageW(st->hwndAuto, BM_SETCHECK, BST_CHECKED, 0);
 
-            y += 36;
+            y += 38;
             HWND hOk = CreateWindowExW(0, L"BUTTON", L"开始下载",
-                                       WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
-                                       edit_x + edit_w - 178, y, 86, 28, hwnd, (HMENU)IDOK, hi, NULL);
+                                       WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+                                       edit_x + edit_w - 182, y, 88, 30, hwnd, (HMENU)IDOK, hi, NULL);
             HWND hCancel = CreateWindowExW(0, L"BUTTON", L"取消",
-                                           WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-                                           edit_x + edit_w - 84, y, 84, 28, hwnd, (HMENU)IDCANCEL, hi, NULL);
-            SendMessageW(hOk, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
+                                           WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+                                           edit_x + edit_w - 86, y, 86, 30, hwnd, (HMENU)IDCANCEL, hi, NULL);
+            SendMessageW(hOk, WM_SETFONT, (WPARAM)g_app.hFontBold, TRUE);
             SendMessageW(hCancel, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
 
             #undef ADD_LABEL
@@ -148,6 +148,51 @@ static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             SetFocus(st->hwndUrl);
             SendMessageW(st->hwndUrl, EM_SETSEL, 0, -1);
             return 0;
+        }
+        case WM_ERASEBKGND: {
+            HDC hdc = (HDC)wParam;
+            RECT rc;
+            GetClientRect(hwnd, &rc);
+            FillRect(hdc, &rc, ant_theme_brush_window());
+            return 1;
+        }
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN: {
+            const AntThemeColors *c = ant_theme_colors();
+            HDC hdc = (HDC)wParam;
+            SetTextColor(hdc, c->text_primary);
+            SetBkColor(hdc, c->bg_window);
+            return (LRESULT)ant_theme_brush_window();
+        }
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX: {
+            const AntThemeColors *c = ant_theme_colors();
+            HDC hdc = (HDC)wParam;
+            SetTextColor(hdc, c->text_primary);
+            SetBkColor(hdc, c->bg_surface);
+            return (LRESULT)ant_theme_brush_surface();
+        }
+        case WM_DRAWITEM: {
+            DRAWITEMSTRUCT *dis = (DRAWITEMSTRUCT *)lParam;
+            const AntThemeColors *c = ant_theme_colors();
+            bool dark = ant_theme_is_dark();
+            bool pressed = (dis->itemState & ODS_SELECTED) != 0;
+            bool primary = (dis->CtlID == IDOK);
+
+            COLORREF bg = primary ? (pressed ? c->accent_hover : c->accent)
+                                  : (pressed ? c->btn_pressed : c->btn_bg);
+            COLORREF bd = primary ? bg : c->btn_border;
+            COLORREF fg = primary ? c->accent_text : c->text_primary;
+
+            ant_draw_round_rect(dis->hDC, dis->rcItem, dark ? 5 : 3, bg, bd, 1);
+            wchar_t txt[64] = {0};
+            GetWindowTextW(dis->hwndItem, txt, 64);
+            SetBkMode(dis->hDC, TRANSPARENT);
+            HGDIOBJ of = SelectObject(dis->hDC, primary ? g_app.hFontBold : g_app.hFontUI);
+            SetTextColor(dis->hDC, fg);
+            DrawTextW(dis->hDC, txt, -1, &dis->rcItem, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            SelectObject(dis->hDC, of);
+            return TRUE;
         }
         case WM_COMMAND: {
             if (!st) break;
@@ -162,15 +207,11 @@ static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                     SetWindowTextW(st->hwndFile, fname);
                 }
             } else if (id == IDC_NEW_FILENAME && code == EN_CHANGE) {
-                if (GetFocus() == st->hwndFile) {
-                    st->user_edited_filename = true;
-                }
+                if (GetFocus() == st->hwndFile) st->user_edited_filename = true;
             } else if (id == IDC_NEW_BROWSE) {
                 wchar_t dir[MAX_PATH] = {0};
                 GetWindowTextW(st->hwndDir, dir, MAX_PATH);
-                if (browse_folder(hwnd, dir, MAX_PATH)) {
-                    SetWindowTextW(st->hwndDir, dir);
-                }
+                if (browse_folder(hwnd, dir, MAX_PATH)) SetWindowTextW(st->hwndDir, dir);
             } else if (id == IDOK) {
                 wchar_t url[ANT_MAX_URL] = {0};
                 wchar_t dir[MAX_PATH] = {0};
@@ -233,7 +274,6 @@ bool ant_show_new_task_dialog(HWND hwndParent, const wchar_t *prefill_url, AntNe
         wc.hIcon = g_app.hIconBig;
         wc.hIconSm = g_app.hIconSmall;
         wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
-        wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
         wc.lpszClassName = ANT_NEW_DLG_CLASS;
         RegisterClassExW(&wc);
         registered = true;
@@ -244,20 +284,15 @@ bool ant_show_new_task_dialog(HWND hwndParent, const wchar_t *prefill_url, AntNe
     out->thread_count = g_app.last_thread_count > 0 ? g_app.last_thread_count : ANT_DEFAULT_THREADS;
     out->auto_start = true;
 
-    if (prefill_url && ant_is_http_url(prefill_url)) {
-        ant_wstrcpy(out->url, ANT_MAX_URL, prefill_url);
-    } else {
-        read_clipboard_url(out->url, ANT_MAX_URL);
-    }
-    if (out->url[0]) {
-        ant_extract_filename_from_url(out->url, out->filename, MAX_PATH);
-    }
+    if (prefill_url && ant_is_http_url(prefill_url)) ant_wstrcpy(out->url, ANT_MAX_URL, prefill_url);
+    else read_clipboard_url(out->url, ANT_MAX_URL);
+    if (out->url[0]) ant_extract_filename_from_url(out->url, out->filename, MAX_PATH);
 
     NewDlgState st;
     memset(&st, 0, sizeof(st));
     st.params = out;
 
-    int dlg_w = 510, dlg_h = 272;
+    int dlg_w = 514, dlg_h = 278;
     RECT pr;
     int x = CW_USEDEFAULT, y = CW_USEDEFAULT;
     if (hwndParent && IsWindow(hwndParent) && IsWindowVisible(hwndParent)) {

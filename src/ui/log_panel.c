@@ -1,70 +1,143 @@
 #include "ui/log_panel.h"
+#include "ui/theme.h"
+#include "ui/gfx.h"
 #include "app.h"
 #include "resource.h"
+
+#define LP_BAR_H 34
+#define LP_ROW_H 24
 
 typedef struct {
     HWND hwndFilter;
     HWND hwndClear;
-    HWND hwndList;
     uint32_t last_task_id;
     uint64_t last_seq;
-    int filter_val; /* -2=all, -1=engine, 0..15=thread */
-    AntLogLevel row_levels[ANT_LOG_CAPACITY];
+    int filter_val;
+    AntLogEntry entries[ANT_LOG_CAPACITY];
+    int entry_count;
+    int scroll_y;
 } LogPanelState;
 
-static void layout_log_panel(HWND hwnd, LogPanelState *st) {
+static void clamp_log_scroll(HWND hwnd, LogPanelState *st) {
+    RECT rc;
+    GetClientRect(hwnd, &rc);
+    int view_h = (rc.bottom - rc.top) - LP_BAR_H - 6;
+    if (view_h < 1) view_h = 1;
+    int total_h = st->entry_count * LP_ROW_H;
+    int max_s = total_h - view_h;
+    if (max_s < 0) max_s = 0;
+    if (st->scroll_y > max_s) st->scroll_y = max_s;
+    if (st->scroll_y < 0) st->scroll_y = 0;
+}
+
+static void reload_log_entries(HWND hwnd, LogPanelState *st, AntTask *task, bool scroll_bottom) {
+    st->entry_count = task ? ant_log_copy(&task->log, st->entries, ANT_LOG_CAPACITY, st->filter_val) : 0;
+    if (scroll_bottom) {
+        st->scroll_y = st->entry_count * LP_ROW_H;
+    }
+    clamp_log_scroll(hwnd, st);
+    InvalidateRect(hwnd, NULL, FALSE);
+}
+
+static void paint_log_panel(HWND hwnd, LogPanelState *st) {
+    PAINTSTRUCT ps;
+    HDC hdc = BeginPaint(hwnd, &ps);
     RECT rc;
     GetClientRect(hwnd, &rc);
     int w = rc.right - rc.left;
     int h = rc.bottom - rc.top;
-    int bar_h = 28;
+    if (w <= 0 || h <= 0) {
+        EndPaint(hwnd, &ps);
+        return;
+    }
 
-    MoveWindow(st->hwndFilter, 6, 3, 140, 240, TRUE);
-    MoveWindow(st->hwndClear, 154, 3, 76, 22, TRUE);
-    MoveWindow(st->hwndList, 0, bar_h, w, (h > bar_h) ? (h - bar_h) : 1, TRUE);
+    const AntThemeColors *c = ant_theme_colors();
+    bool dark = ant_theme_is_dark();
 
-    int col2_w = w - 210;
-    if (col2_w < 180) col2_w = 180;
-    ListView_SetColumnWidth(st->hwndList, 2, col2_w);
-}
+    HDC memDC = CreateCompatibleDC(hdc);
+    HBITMAP bmp = CreateCompatibleBitmap(hdc, w, h);
+    HGDIOBJ oldBmp = SelectObject(memDC, bmp);
 
-static void populate_log_list(LogPanelState *st, AntTask *task) {
-    SendMessageW(st->hwndList, WM_SETREDRAW, FALSE, 0);
-    ListView_DeleteAllItems(st->hwndList);
+    HBRUSH winBr = CreateSolidBrush(c->bg_window);
+    FillRect(memDC, &rc, winBr);
+    DeleteObject(winBr);
 
-    if (task) {
-        AntLogEntry *entries = (AntLogEntry *)malloc(sizeof(AntLogEntry) * ANT_LOG_CAPACITY);
-        if (entries) {
-            int n = ant_log_copy(&task->log, entries, ANT_LOG_CAPACITY, st->filter_val);
-            for (int i = 0; i < n; i++) {
-                const AntLogEntry *e = &entries[i];
-                wchar_t tbuf[32], src[32];
-                swprintf(tbuf, 32, L"%02u:%02u:%02u", e->ts.wHour, e->ts.wMinute, e->ts.wSecond);
-                if (e->thread_idx < 0) {
-                    ant_wstrcpy(src, 32, L"引擎/探测");
-                } else {
-                    swprintf(src, 32, L"Ant #%d", e->thread_idx + 1);
-                }
+    ant_gfx_round_rect(memDC, rc, dark ? 7.0f : 3.0f, c->bg_surface, c->border, 1.0f);
 
-                LVITEMW lvi;
-                memset(&lvi, 0, sizeof(lvi));
-                lvi.mask = LVIF_TEXT;
-                lvi.iItem = i;
-                lvi.pszText = tbuf;
-                ListView_InsertItem(st->hwndList, &lvi);
-                ListView_SetItemText(st->hwndList, i, 1, src);
-                ListView_SetItemText(st->hwndList, i, 2, (LPWSTR)e->msg);
-                st->row_levels[i] = e->level;
+    /* Top bar divider */
+    HPEN sepPen = CreatePen(PS_SOLID, 1, c->border);
+    HGDIOBJ op = SelectObject(memDC, sepPen);
+    MoveToEx(memDC, 1, LP_BAR_H, NULL);
+    LineTo(memDC, w - 1, LP_BAR_H);
+    SelectObject(memDC, op);
+    DeleteObject(sepPen);
+
+    /* Log rows clipped below bar */
+    HRGN clip = CreateRectRgn(2, LP_BAR_H + 1, w - 2, h - 2);
+    SelectClipRgn(memDC, clip);
+    SetBkMode(memDC, TRANSPARENT);
+    HGDIOBJ of = SelectObject(memDC, g_app.hFontSmall);
+
+    if (st->entry_count == 0) {
+        SetTextColor(memDC, c->text_muted);
+        RECT er = { 0, LP_BAR_H, w, h };
+        DrawTextW(memDC, L"暂无日志记录。", -1, &er, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    } else {
+        for (int i = 0; i < st->entry_count; i++) {
+            int y = LP_BAR_H + 2 + i * LP_ROW_H - st->scroll_y;
+            if (y + LP_ROW_H < LP_BAR_H || y > h) continue;
+
+            if (i % 2 == 1) {
+                RECT rr = { 2, y, w - 10, y + LP_ROW_H };
+                HBRUSH ab = CreateSolidBrush(c->bg_surface_alt);
+                FillRect(memDC, &rr, ab);
+                DeleteObject(ab);
             }
-            if (n > 0) {
-                ListView_EnsureVisible(st->hwndList, n - 1, FALSE);
-            }
-            free(entries);
+
+            const AntLogEntry *e = &st->entries[i];
+            wchar_t tbuf[32], src[32];
+            swprintf(tbuf, 32, L"%02u:%02u:%02u", e->ts.wHour, e->ts.wMinute, e->ts.wSecond);
+            if (e->thread_idx < 0) ant_wstrcpy(src, 32, L"引擎/探测");
+            else swprintf(src, 32, L"Ant #%d", e->thread_idx + 1);
+
+            SetTextColor(memDC, c->text_muted);
+            RECT r0 = { 10, y, 76, y + LP_ROW_H };
+            DrawTextW(memDC, tbuf, -1, &r0, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+            COLORREF src_col = (e->thread_idx >= 0) ? ant_thread_color(e->thread_idx) : c->accent;
+            SetTextColor(memDC, src_col);
+            RECT r1 = { 80, y, 152, y + LP_ROW_H };
+            DrawTextW(memDC, src, -1, &r1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+            COLORREF msg_col = c->text_primary;
+            if (e->level == ANT_LOG_OK) msg_col = c->status_ok;
+            else if (e->level == ANT_LOG_WARN) msg_col = c->status_warn;
+            else if (e->level == ANT_LOG_ERR) msg_col = c->status_error;
+            SetTextColor(memDC, msg_col);
+            RECT r2 = { 158, y, w - 14, y + LP_ROW_H };
+            DrawTextW(memDC, e->msg, -1, &r2, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        }
+
+        int total_h = st->entry_count * LP_ROW_H;
+        int view_h = h - LP_BAR_H - 6;
+        if (total_h > view_h && view_h > 20) {
+            int thumb_h = (view_h * view_h) / total_h;
+            if (thumb_h < 22) thumb_h = 22;
+            int thumb_y = LP_BAR_H + 3 + ((view_h - thumb_h) * st->scroll_y) / (total_h - view_h);
+            RECT sb = { w - 7, thumb_y, w - 3, thumb_y + thumb_h };
+            ant_gfx_round_rect(memDC, sb, 2.0f, c->border, c->border, 0.0f);
         }
     }
 
-    SendMessageW(st->hwndList, WM_SETREDRAW, TRUE, 0);
-    InvalidateRect(st->hwndList, NULL, FALSE);
+    SelectObject(memDC, of);
+    SelectClipRgn(memDC, NULL);
+    DeleteObject(clip);
+
+    BitBlt(hdc, 0, 0, w, h, memDC, 0, 0, SRCCOPY);
+    SelectObject(memDC, oldBmp);
+    DeleteObject(bmp);
+    DeleteDC(memDC);
+    EndPaint(hwnd, &ps);
 }
 
 static LRESULT CALLBACK log_panel_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -78,7 +151,7 @@ static LRESULT CALLBACK log_panel_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LP
 
             st->hwndFilter = CreateWindowExW(0, L"COMBOBOX", NULL,
                                              WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
-                                             6, 3, 140, 240, hwnd, (HMENU)IDC_LOG_FILTER, g_app.hInstance, NULL);
+                                             10, 6, 140, 240, hwnd, (HMENU)IDC_LOG_FILTER, g_app.hInstance, NULL);
             SendMessageW(st->hwndFilter, WM_SETFONT, (WPARAM)g_app.hFontSmall, TRUE);
             SendMessageW(st->hwndFilter, CB_ADDSTRING, 0, (LPARAM)L"全部线程日志");
             SendMessageW(st->hwndFilter, CB_ADDSTRING, 0, (LPARAM)L"仅引擎 / 探测");
@@ -90,66 +163,68 @@ static LRESULT CALLBACK log_panel_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LP
             SendMessageW(st->hwndFilter, CB_SETCURSEL, 0, 0);
 
             st->hwndClear = CreateWindowExW(0, L"BUTTON", L"清空日志",
-                                            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                            154, 3, 76, 22, hwnd, (HMENU)IDC_LOG_CLEAR, g_app.hInstance, NULL);
-            SendMessageW(st->hwndClear, WM_SETFONT, (WPARAM)g_app.hFontSmall, TRUE);
-
-            st->hwndList = CreateWindowExW(0, WC_LISTVIEWW, L"",
-                                           WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS,
-                                           0, 28, 200, 100, hwnd, (HMENU)IDC_LOG_LIST, g_app.hInstance, NULL);
-            SendMessageW(st->hwndList, WM_SETFONT, (WPARAM)g_app.hFontSmall, TRUE);
-            ListView_SetExtendedListViewStyle(st->hwndList,
-                                              LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_GRIDLINES);
-
-            LVCOLUMNW col;
-            memset(&col, 0, sizeof(col));
-            col.mask = LVCF_TEXT | LVCF_WIDTH;
-            col.pszText = L"时间"; col.cx = 76;  ListView_InsertColumn(st->hwndList, 0, &col);
-            col.pszText = L"来源"; col.cx = 90;  ListView_InsertColumn(st->hwndList, 1, &col);
-            col.pszText = L"通信 / 引擎日志"; col.cx = 420; ListView_InsertColumn(st->hwndList, 2, &col);
+                                            WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+                                            158, 6, 76, 22, hwnd, (HMENU)IDC_LOG_CLEAR, g_app.hInstance, NULL);
             return 0;
         }
         case WM_SIZE:
-            if (st) layout_log_panel(hwnd, st);
+            if (st) {
+                clamp_log_scroll(hwnd, st);
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
             return 0;
+        case WM_MOUSEWHEEL:
+            if (st) {
+                int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+                st->scroll_y -= (delta / WHEEL_DELTA) * LP_ROW_H * 3;
+                clamp_log_scroll(hwnd, st);
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
+            return 0;
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_PAINT:
+            if (st) paint_log_panel(hwnd, st);
+            return 0;
+        case WM_DRAWITEM: {
+            DRAWITEMSTRUCT *dis = (DRAWITEMSTRUCT *)lParam;
+            if (dis->CtlID == IDC_LOG_CLEAR) {
+                const AntThemeColors *c = ant_theme_colors();
+                bool pressed = (dis->itemState & ODS_SELECTED) != 0;
+                COLORREF bg = pressed ? c->btn_pressed : c->btn_bg;
+                ant_gfx_round_rect(dis->hDC, dis->rcItem, ant_theme_is_dark() ? 4.0f : 2.0f, bg, c->btn_border, 1.0f);
+                SetBkMode(dis->hDC, TRANSPARENT);
+                HGDIOBJ of = SelectObject(dis->hDC, g_app.hFontSmall);
+                SetTextColor(dis->hDC, c->text_primary);
+                DrawTextW(dis->hDC, L"清空日志", -1, &dis->rcItem, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                SelectObject(dis->hDC, of);
+                return TRUE;
+            }
+            break;
+        }
+        case WM_CTLCOLORLISTBOX:
+        case WM_CTLCOLOREDIT: {
+            const AntThemeColors *c = ant_theme_colors();
+            HDC hdc = (HDC)wParam;
+            SetTextColor(hdc, c->text_primary);
+            SetBkColor(hdc, c->bg_surface);
+            return (LRESULT)ant_theme_brush_surface();
+        }
         case WM_COMMAND:
             if (st) {
                 if (LOWORD(wParam) == IDC_LOG_FILTER && HIWORD(wParam) == CBN_SELCHANGE) {
                     int sel = (int)SendMessageW(st->hwndFilter, CB_GETCURSEL, 0, 0);
                     st->filter_val = sel - 2;
-                    AntTask *t = ant_app_find_task(g_app.selected_task_id);
-                    populate_log_list(st, t);
+                    reload_log_entries(hwnd, st, ant_app_find_task(g_app.selected_task_id), true);
                 } else if (LOWORD(wParam) == IDC_LOG_CLEAR) {
                     AntTask *t = ant_app_find_task(g_app.selected_task_id);
                     if (t) {
                         ant_log_clear(&t->log);
-                        populate_log_list(st, t);
+                        reload_log_entries(hwnd, st, t, true);
                     }
                 }
             }
             return 0;
-        case WM_NOTIFY: {
-            NMHDR *nm = (NMHDR *)lParam;
-            if (st && nm->idFrom == IDC_LOG_LIST && nm->code == NM_CUSTOMDRAW) {
-                NMLVCUSTOMDRAW *cd = (NMLVCUSTOMDRAW *)lParam;
-                if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) {
-                    return CDRF_NOTIFYITEMDRAW;
-                }
-                if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) {
-                    int row = (int)cd->nmcd.dwItemSpec;
-                    if (row >= 0 && row < ANT_LOG_CAPACITY) {
-                        switch (st->row_levels[row]) {
-                            case ANT_LOG_OK:   cd->clrText = RGB(24, 132, 62); break;
-                            case ANT_LOG_WARN: cd->clrText = RGB(196, 108, 0); break;
-                            case ANT_LOG_ERR:  cd->clrText = RGB(204, 38, 38); break;
-                            default:           cd->clrText = RGB(45, 55, 68);  break;
-                        }
-                    }
-                    return CDRF_NEWFONT;
-                }
-            }
-            break;
-        }
         case WM_DESTROY:
             if (st) {
                 free(st);
@@ -168,15 +243,21 @@ bool ant_log_panel_register(HINSTANCE hInst) {
     wc.lpfnWndProc = log_panel_wndproc;
     wc.hInstance = hInst;
     wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
-    wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
     wc.lpszClassName = ANT_LOG_PANEL_CLASS;
     return RegisterClassExW(&wc) != 0;
 }
 
 HWND ant_log_panel_create(HWND parent, HINSTANCE hInst, int id) {
-    return CreateWindowExW(WS_EX_CLIENTEDGE, ANT_LOG_PANEL_CLASS, L"",
+    return CreateWindowExW(0, ANT_LOG_PANEL_CLASS, L"",
                            WS_CHILD | WS_CLIPCHILDREN,
                            0, 0, 100, 100, parent, (HMENU)(INT_PTR)id, hInst, NULL);
+}
+
+void ant_log_panel_apply_theme(HWND hwnd) {
+    if (!hwnd) return;
+    LogPanelState *st = (LogPanelState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    if (st && st->hwndClear) InvalidateRect(st->hwndClear, NULL, TRUE);
+    InvalidateRect(hwnd, NULL, FALSE);
 }
 
 void ant_log_panel_refresh(HWND hwnd, AntTask *task, bool force) {
@@ -186,10 +267,8 @@ void ant_log_panel_refresh(HWND hwnd, AntTask *task, bool force) {
 
     uint32_t tid = task ? task->id : 0;
     uint64_t seq = task ? ant_log_latest_seq(&task->log) : 0;
-    if (!force && tid == st->last_task_id && seq == st->last_seq) {
-        return;
-    }
+    if (!force && tid == st->last_task_id && seq == st->last_seq) return;
     st->last_task_id = tid;
     st->last_seq = seq;
-    populate_log_list(st, task);
+    reload_log_entries(hwnd, st, task, true);
 }

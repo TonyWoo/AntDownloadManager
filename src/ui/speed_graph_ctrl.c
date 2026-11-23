@@ -1,4 +1,6 @@
 #include "ui/speed_graph_ctrl.h"
+#include "ui/theme.h"
+#include "ui/gfx.h"
 #include "app.h"
 #include "util/url_parser.h"
 
@@ -19,26 +21,26 @@ static void paint_speed_graph(HWND hwnd, SpeedGraphState *st) {
         return;
     }
 
+    const AntThemeColors *c = ant_theme_colors();
+    bool dark = ant_theme_is_dark();
+
     HDC memDC = CreateCompatibleDC(hdc);
     HBITMAP bmp = CreateCompatibleBitmap(hdc, w, h);
     HGDIOBJ oldBmp = SelectObject(memDC, bmp);
 
-    HBRUSH bgBr = CreateSolidBrush(RGB(252, 253, 255));
-    FillRect(memDC, &rc, bgBr);
-    DeleteObject(bgBr);
+    HBRUSH winBr = CreateSolidBrush(c->bg_window);
+    FillRect(memDC, &rc, winBr);
+    DeleteObject(winBr);
 
-    /* Header info bar */
-    RECT hdrRc = { 0, 0, w, 26 };
-    HBRUSH hdrBr = CreateSolidBrush(RGB(240, 243, 247));
-    FillRect(memDC, &hdrRc, hdrBr);
-    DeleteObject(hdrBr);
+    ant_gfx_round_rect(memDC, rc, dark ? 7.0f : 3.0f, c->bg_panel, c->border, 1.0f);
 
     SetBkMode(memDC, TRANSPARENT);
     HGDIOBJ oldFont = SelectObject(memDC, g_app.hFontSmall);
-    SetTextColor(memDC, RGB(45, 58, 74));
 
     if (!st->has_task) {
-        RECT mr = { 0, 28, w, h };
+        SelectObject(memDC, g_app.hFontUI);
+        SetTextColor(memDC, c->text_muted);
+        RECT mr = { 0, 20, w, h };
         DrawTextW(memDC, L"选择一个下载任务以查看最近 60 秒实时速度曲线。", -1,
                   &mr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     } else {
@@ -46,104 +48,72 @@ static void paint_speed_graph(HWND hwnd, SpeedGraphState *st) {
         ant_format_speed(st->snap.total_speed_bps, s_cur, 32);
         ant_format_speed(st->snap.peak_speed_bps, s_pk, 32);
         ant_format_eta(st->snap.eta_seconds, s_eta, 32);
-        swprintf(hdr_txt, 192, L"当前速度: %ls    峰值速度: %ls    预计剩余: %ls    活动线程: %d / %d",
+        swprintf(hdr_txt, 192, L"当前速度: %ls    ·    峰值速度: %ls    ·    预计剩余: %ls    ·    活动线程: %d / %d",
                  s_cur, s_pk, s_eta, st->snap.active_threads, st->snap.configured_threads);
-        RECT tr = { 12, 3, w - 12, 24 };
+        SetTextColor(memDC, c->text_primary);
+        RECT tr = { 16, 8, w - 16, 28 };
         DrawTextW(memDC, hdr_txt, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-        /* Chart area */
-        int left = 68, top = 36, right = w - 16, bottom = h - 22;
+        int left = 74, top = 38, right = w - 18, bottom = h - 26;
         if (right > left + 40 && bottom > top + 30) {
             RECT plot = { left, top, right, bottom };
-            HBRUSH plotBr = CreateSolidBrush(RGB(255, 255, 255));
-            FillRect(memDC, &plot, plotBr);
-            DeleteObject(plotBr);
+            ant_gfx_round_rect(memDC, plot, dark ? 5.0f : 2.0f, c->bg_surface, c->grid_line, 1.0f);
 
-            double max_val = 64.0 * 1024.0; /* minimum 64 KB/s scale */
+            double max_val = 64.0 * 1024.0;
             for (int i = 0; i < st->snap.speed_history_count; i++) {
                 if (st->snap.speed_history[i] > max_val) max_val = st->snap.speed_history[i];
             }
             if (st->snap.total_speed_bps > max_val) max_val = st->snap.total_speed_bps;
             max_val *= 1.15;
 
-            /* Horizontal gridlines + Y labels */
-            HPEN gridPen = CreatePen(PS_DOT, 1, RGB(218, 224, 232));
+            HPEN gridPen = CreatePen(PS_DOT, 1, c->grid_line);
             HGDIOBJ op = SelectObject(memDC, gridPen);
             for (int g = 0; g <= 4; g++) {
                 int gy = top + (bottom - top) * g / 4;
-                MoveToEx(memDC, left, gy, NULL);
-                LineTo(memDC, right, gy);
-
+                if (g > 0 && g < 4) {
+                    MoveToEx(memDC, left + 2, gy, NULL);
+                    LineTo(memDC, right - 2, gy);
+                }
                 double val = max_val * (4 - g) / 4.0;
                 wchar_t yl[32];
                 ant_format_speed(val, yl, 32);
-                SetTextColor(memDC, RGB(105, 118, 134));
-                RECT yr = { 4, gy - 8, left - 6, gy + 8 };
+                SetTextColor(memDC, c->text_muted);
+                RECT yr = { 6, gy - 8, left - 10, gy + 8 };
                 DrawTextW(memDC, yl, -1, &yr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-            }
-            /* Vertical gridlines every 10s */
-            for (int v = 1; v < 6; v++) {
-                int gx = left + (right - left) * v / 6;
-                MoveToEx(memDC, gx, top, NULL);
-                LineTo(memDC, gx, bottom);
             }
             SelectObject(memDC, op);
             DeleteObject(gridPen);
 
-            /* X-axis labels */
-            SetTextColor(memDC, RGB(115, 128, 142));
-            RECT xl1 = { left, bottom + 3, left + 60, h };
-            RECT xl2 = { right - 60, bottom + 3, right, h };
+            SetTextColor(memDC, c->text_muted);
+            RECT xl1 = { left, bottom + 5, left + 60, h };
+            RECT xlm = { (left + right) / 2 - 30, bottom + 5, (left + right) / 2 + 30, h };
+            RECT xl2 = { right - 60, bottom + 5, right, h };
             DrawTextW(memDC, L"-60s", -1, &xl1, DT_LEFT | DT_SINGLELINE);
-            DrawTextW(memDC, L"现在", -1, &xl2, DT_RIGHT | DT_SINGLELINE);
+            DrawTextW(memDC, L"-30s", -1, &xlm, DT_CENTER | DT_SINGLELINE);
+            DrawTextW(memDC, L"现在",  -1, &xl2, DT_RIGHT | DT_SINGLELINE);
 
-            /* Plot polygon area + crisp stroke line */
             int n = st->snap.speed_history_count;
             if (n >= 2) {
-                POINT pts[ANT_SPEED_HISTORY + 2];
-                int plot_w = right - left;
-                int plot_h = bottom - top;
+                POINT pts[ANT_SPEED_HISTORY];
+                int plot_w = right - left - 2;
+                int plot_h = bottom - top - 4;
                 int start_slot = ANT_SPEED_HISTORY - n;
 
                 for (int i = 0; i < n; i++) {
                     int slot = start_slot + i;
-                    int px = left + (plot_w * slot) / (ANT_SPEED_HISTORY - 1);
+                    int px = left + 1 + (plot_w * slot) / (ANT_SPEED_HISTORY - 1);
                     double ratio = st->snap.speed_history[i] / max_val;
                     if (ratio < 0.0) ratio = 0.0;
                     if (ratio > 1.0) ratio = 1.0;
-                    int py = bottom - (int)((double)plot_h * ratio);
+                    int py = (bottom - 2) - (int)((double)plot_h * ratio);
                     pts[i].x = px;
                     pts[i].y = py;
                 }
-                pts[n].x = pts[n - 1].x;
-                pts[n].y = bottom;
-                pts[n + 1].x = pts[0].x;
-                pts[n + 1].y = bottom;
 
-                HBRUSH areaBr = CreateSolidBrush(RGB(210, 236, 220));
-                HPEN nullPen = (HPEN)GetStockObject(NULL_PEN);
-                HGDIOBJ ob = SelectObject(memDC, areaBr);
-                op = SelectObject(memDC, nullPen);
-                Polygon(memDC, pts, n + 2);
-                SelectObject(memDC, ob);
-                SelectObject(memDC, op);
-                DeleteObject(areaBr);
-
-                HPEN linePen = CreatePen(PS_SOLID, 2, RGB(34, 165, 82));
-                op = SelectObject(memDC, linePen);
-                Polyline(memDC, pts, n);
-                SelectObject(memDC, op);
-                DeleteObject(linePen);
+                uint32_t top_a = dark ? ant_argb(135, c->graph_line) : ant_argb(100, c->graph_line);
+                uint32_t bot_a = ant_argb(10, c->graph_line);
+                ant_gfx_draw_speed_area(memDC, pts, n, top, bottom - 1, top_a, bot_a, c->graph_line, 2.2f);
             }
-
-            /* Plot outer border */
-            HPEN borderPen = CreatePen(PS_SOLID, 1, RGB(180, 190, 202));
-            op = SelectObject(memDC, borderPen);
-            HGDIOBJ ob = SelectObject(memDC, GetStockObject(NULL_BRUSH));
-            Rectangle(memDC, left, top, right, bottom);
-            SelectObject(memDC, ob);
-            SelectObject(memDC, op);
-            DeleteObject(borderPen);
         }
     }
 
@@ -190,7 +160,7 @@ bool ant_speed_graph_register(HINSTANCE hInst) {
 }
 
 HWND ant_speed_graph_create(HWND parent, HINSTANCE hInst, int id) {
-    return CreateWindowExW(WS_EX_CLIENTEDGE, ANT_SPEED_GRAPH_CLASS, L"",
+    return CreateWindowExW(0, ANT_SPEED_GRAPH_CLASS, L"",
                            WS_CHILD | WS_CLIPCHILDREN,
                            0, 0, 100, 100, parent, (HMENU)(INT_PTR)id, hInst, NULL);
 }

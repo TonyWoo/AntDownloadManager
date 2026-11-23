@@ -1,11 +1,12 @@
 #include "ui/drop_basket.h"
+#include "ui/theme.h"
 #include "app.h"
 #include "resource.h"
 #include "util/url_parser.h"
 #include <ole2.h>
 
-#define BASKET_W 136
-#define BASKET_H 58
+#define BASKET_W 144
+#define BASKET_H 64
 #define BASKET_HIST 24
 
 typedef struct AntBasketDropTarget AntBasketDropTarget;
@@ -21,7 +22,7 @@ typedef struct {
     AntBasketDropTarget *drop_target;
 } BasketState;
 
-/* ---------- Pure C OLE IDropTarget for dragging browser links into Ant Basket ---------- */
+/* ---------- Pure C OLE IDropTarget ---------- */
 struct AntBasketDropTarget {
     IDropTarget iface;
     LONG ref_count;
@@ -32,7 +33,6 @@ static bool extract_url_from_data_object(IDataObject *pDataObj, wchar_t *out, si
     if (!pDataObj || !out) return false;
     out[0] = L'\0';
 
-    /* Try CF_UNICODETEXT first (Chrome/Edge/Firefox all provide URL as Unicode text) */
     FORMATETC fmt = { CF_UNICODETEXT, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
     STGMEDIUM stg;
     memset(&stg, 0, sizeof(stg));
@@ -51,16 +51,13 @@ static bool extract_url_from_data_object(IDataObject *pDataObj, wchar_t *out, si
         if (out[0]) return true;
     }
 
-    /* Fallback to UniformResourceLocatorW registered clipboard format */
     UINT cfUrlW = RegisterClipboardFormatW(L"UniformResourceLocatorW");
     if (cfUrlW) {
         FORMATETC fmt2 = { (CLIPFORMAT)cfUrlW, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
         memset(&stg, 0, sizeof(stg));
         if (SUCCEEDED(pDataObj->lpVtbl->GetData(pDataObj, &fmt2, &stg)) && stg.hGlobal) {
             const wchar_t *txt = (const wchar_t *)GlobalLock(stg.hGlobal);
-            if (txt && ant_is_http_url(txt)) {
-                ant_wstrcpy(out, cap, txt);
-            }
+            if (txt && ant_is_http_url(txt)) ant_wstrcpy(out, cap, txt);
             if (txt) GlobalUnlock(stg.hGlobal);
             ReleaseStgMedium(&stg);
             if (out[0]) return true;
@@ -151,16 +148,11 @@ static HRESULT STDMETHODCALLTYPE dt_Drop(IDropTarget *This, IDataObject *pDataOb
 }
 
 static IDropTargetVtbl g_drop_target_vtbl = {
-    dt_QueryInterface,
-    dt_AddRef,
-    dt_Release,
-    dt_DragEnter,
-    dt_DragOver,
-    dt_DragLeave,
-    dt_Drop
+    dt_QueryInterface, dt_AddRef, dt_Release,
+    dt_DragEnter, dt_DragOver, dt_DragLeave, dt_Drop
 };
 
-/* ---------- Floating Ant Basket Rendering ---------- */
+/* ---------- Theme-Aware Floating Ant Basket Rendering ---------- */
 static void paint_basket(HWND hwnd, BasketState *st) {
     PAINTSTRUCT ps;
     HDC hdc = BeginPaint(hwnd, &ps);
@@ -169,16 +161,19 @@ static void paint_basket(HWND hwnd, BasketState *st) {
     int w = rc.right - rc.left;
     int h = rc.bottom - rc.top;
 
+    const AntThemeColors *c = ant_theme_colors();
+    bool dark = ant_theme_is_dark();
+
     HDC memDC = CreateCompatibleDC(hdc);
     HBITMAP bmp = CreateCompatibleBitmap(hdc, w, h);
     HGDIOBJ oldBmp = SelectObject(memDC, bmp);
 
-    /* Classic NetAnts light metallic card look */
-    COLORREF bg_col = st->drag_hover ? RGB(232, 245, 255) : RGB(246, 248, 251);
-    COLORREF border_col = st->drag_hover ? RGB(0, 120, 215) : RGB(155, 168, 184);
+    COLORREF bg_col = st->drag_hover ? c->basket_hover_bg : c->basket_bg;
+    COLORREF border_col = st->drag_hover ? c->accent : c->basket_border;
+    int bw = (st->drag_hover || dark) ? 2 : 1;
 
     HBRUSH bgBr = CreateSolidBrush(bg_col);
-    HPEN bPen = CreatePen(PS_SOLID, st->drag_hover ? 2 : 1, border_col);
+    HPEN bPen = CreatePen(PS_SOLID, bw, border_col);
     HGDIOBJ ob = SelectObject(memDC, bgBr);
     HGDIOBJ op = SelectObject(memDC, bPen);
     Rectangle(memDC, 0, 0, w, h);
@@ -187,68 +182,63 @@ static void paint_basket(HWND hwnd, BasketState *st) {
     DeleteObject(bgBr);
     DeleteObject(bPen);
 
-    /* Top accent strip (classic NetAnts green/blue bar) */
-    RECT topStrip = { 1, 1, w - 1, 5 };
-    HBRUSH stripBr = CreateSolidBrush(st->active_tasks > 0 ? RGB(46, 184, 92) : RGB(0, 120, 215));
-    FillRect(memDC, &topStrip, stripBr);
-    DeleteObject(stripBr);
+    /* Top accent line in light mode */
+    if (!dark) {
+        RECT topStrip = { 1, 1, w - 1, 5 };
+        HBRUSH stripBr = CreateSolidBrush(st->active_tasks > 0 ? c->progress_done : c->accent);
+        FillRect(memDC, &topStrip, stripBr);
+        DeleteObject(stripBr);
+    }
 
-    /* Left mini Ant icon */
     if (g_app.hIconBig) {
-        DrawIconEx(memDC, 8, 12, g_app.hIconBig, 28, 28, 0, NULL, DI_NORMAL);
+        DrawIconEx(memDC, 10, 14, g_app.hIconBig, 28, 28, 0, NULL, DI_NORMAL);
     }
 
     SetBkMode(memDC, TRANSPARENT);
 
     if (st->drag_hover) {
         HGDIOBJ of = SelectObject(memDC, g_app.hFontBold);
-        SetTextColor(memDC, RGB(0, 102, 204));
-        RECT tr = { 40, 10, w - 6, 42 };
+        SetTextColor(memDC, c->accent);
+        RECT tr = { 42, 10, w - 8, 46 };
         DrawTextW(memDC, L"松开鼠标\n新建下载!", -1, &tr, DT_CENTER | DT_VCENTER);
         SelectObject(memDC, of);
     } else if (st->active_tasks > 0) {
-        /* Line 1: Live Speed */
         wchar_t spd[32], sub[48];
         ant_format_speed(st->total_bps, spd, 32);
         HGDIOBJ of = SelectObject(memDC, g_app.hFontBold);
-        SetTextColor(memDC, RGB(24, 132, 62));
-        RECT r1 = { 40, 9, w - 6, 26 };
+        SetTextColor(memDC, dark ? c->text_primary : c->status_ok);
+        RECT r1 = { 42, 10, w - 8, 28 };
         DrawTextW(memDC, spd, -1, &r1, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 
-        /* Line 2: Active count + Avg % */
         SelectObject(memDC, g_app.hFontSmall);
-        SetTextColor(memDC, RGB(70, 82, 96));
+        SetTextColor(memDC, c->text_secondary);
         swprintf(sub, 48, L"%d 任务 · %.0f%%", st->active_tasks, st->avg_progress);
-        RECT r2 = { 40, 26, w - 6, 42 };
+        RECT r2 = { 42, 28, w - 8, 45 };
         DrawTextW(memDC, sub, -1, &r2, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         SelectObject(memDC, of);
     } else {
         HGDIOBJ of = SelectObject(memDC, g_app.hFontBold);
-        SetTextColor(memDC, RGB(45, 58, 72));
-        RECT r1 = { 40, 10, w - 6, 27 };
+        SetTextColor(memDC, c->text_primary);
+        RECT r1 = { 44, 11, w - 8, 28 };
         DrawTextW(memDC, L"网络蚂蚁篮", -1, &r1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
         SelectObject(memDC, g_app.hFontSmall);
-        SetTextColor(memDC, RGB(115, 128, 142));
-        RECT r2 = { 40, 27, w - 6, 42 };
+        SetTextColor(memDC, c->text_muted);
+        RECT r2 = { 44, 29, w - 8, 45 };
         DrawTextW(memDC, L"拖入链接下载", -1, &r2, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         SelectObject(memDC, of);
     }
 
     /* Bottom mini progress strip */
-    RECT barBg = { 8, h - 11, w - 8, h - 5 };
-    HBRUSH bb = CreateSolidBrush(RGB(224, 230, 238));
-    FillRect(memDC, &barBg, bb);
-    DeleteObject(bb);
+    RECT barBg = { 10, h - 12, w - 10, h - 6 };
+    ant_draw_round_rect(memDC, barBg, dark ? 3 : 0, c->progress_track, c->progress_track, 0);
 
     if (st->active_tasks > 0 && st->avg_progress > 0.0) {
         int fw = (int)((double)(barBg.right - barBg.left) * st->avg_progress / 100.0);
         if (fw > barBg.right - barBg.left) fw = barBg.right - barBg.left;
-        if (fw < 2) fw = 2;
+        if (fw < 4) fw = 4;
         RECT barFill = { barBg.left, barBg.top, barBg.left + fw, barBg.bottom };
-        HBRUSH fb = CreateSolidBrush(RGB(46, 184, 92));
-        FillRect(memDC, &barFill, fb);
-        DeleteObject(fb);
+        ant_draw_round_rect(memDC, barFill, dark ? 3 : 0, c->progress_done, c->progress_done, 0);
     }
 
     BitBlt(hdc, 0, 0, w, h, memDC, 0, 0, SRCCOPY);
@@ -264,6 +254,8 @@ static void show_basket_menu(HWND hwnd, BasketState *st) {
     AppendMenuW(hMenu, MF_STRING, IDM_FILE_NEW, L"新建下载任务...");
     AppendMenuW(hMenu, MF_STRING, IDM_VIEW_SHOW_MAIN, L"显示主窗口");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(hMenu, MF_STRING, IDM_VIEW_THEME_TOGGLE,
+                ant_theme_is_dark() ? L"切换为浅色经典风格" : L"切换为深色现代扁平风");
     AppendMenuW(hMenu, MF_STRING | (g_app.basket_topmost ? MF_CHECKED : 0),
                 IDM_VIEW_TOPMOST_BASKET, L"始终置顶");
     AppendMenuW(hMenu, MF_STRING, IDM_VIEW_BASKET, L"隐藏悬浮蚂蚁篮");
@@ -287,7 +279,6 @@ static LRESULT CALLBACK basket_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
             st->hwndMain = (HWND)cs->lpCreateParams;
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)st);
 
-            /* Register OLE DropTarget so links dragged from browsers drop cleanly */
             AntBasketDropTarget *dt = (AntBasketDropTarget *)calloc(1, sizeof(AntBasketDropTarget));
             if (dt) {
                 dt->iface.lpVtbl = &g_drop_target_vtbl;
@@ -299,12 +290,9 @@ static LRESULT CALLBACK basket_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
             return 0;
         }
         case WM_NCHITTEST:
-            /* Allows smooth native dragging from anywhere on the basket */
             return HTCAPTION;
         case WM_NCLBUTTONDBLCLK:
-            if (st && st->hwndMain) {
-                PostMessageW(st->hwndMain, WM_APP_SHOW_MAIN, 0, 0);
-            }
+            if (st && st->hwndMain) PostMessageW(st->hwndMain, WM_APP_SHOW_MAIN, 0, 0);
             return 0;
         case WM_NCRBUTTONUP:
             if (st) show_basket_menu(hwnd, st);
@@ -348,10 +336,9 @@ HWND ant_basket_create(HWND hwndMain, HINSTANCE hInst) {
     int y = workArea.top + 86;
 
     DWORD exStyle = WS_EX_TOOLWINDOW | (g_app.basket_topmost ? WS_EX_TOPMOST : 0);
-    HWND hwnd = CreateWindowExW(exStyle, ANT_BASKET_CLASS, L"蚂蚁篮",
-                                WS_POPUP | (g_app.basket_visible ? WS_VISIBLE : 0),
-                                x, y, BASKET_W, BASKET_H, NULL, NULL, hInst, hwndMain);
-    return hwnd;
+    return CreateWindowExW(exStyle, ANT_BASKET_CLASS, L"蚂蚁篮",
+                           WS_POPUP | (g_app.basket_visible ? WS_VISIBLE : 0),
+                           x, y, BASKET_W, BASKET_H, NULL, NULL, hInst, hwndMain);
 }
 
 void ant_basket_update(HWND hwndBasket, double total_bps, int active_tasks, double avg_progress) {

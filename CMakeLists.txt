@@ -15,6 +15,9 @@ set(APP_SOURCES
     src/core/storage.c
     src/core/http_client.c
     src/core/engine.c
+    src/ui/gfx.c
+    src/ui/theme.c
+    src/ui/sidebar_ctrl.c
     src/ui/task_list.c
     src/ui/block_map_ctrl.c
     src/ui/thread_view_ctrl.c
@@ -39,6 +42,7 @@ target_link_libraries(AntDownloadManager PRIVATE
     ole32
     uuid
     gdi32
+    gdiplus
     user32
     advapi32
     shlwapi

@@ -7,7 +7,7 @@ CFLAGS  := -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter \
            -finput-charset=UTF-8 -Isrc -Ires
 
 LDFLAGS := -mwindows -municode -static-libgcc
-LIBS    := -lwinhttp -lcomctl32 -lcomdlg32 -lshell32 -lole32 -luuid -lgdi32 -luser32 -ladvapi32 -lshlwapi
+LIBS    := -lwinhttp -lcomctl32 -lcomdlg32 -lshell32 -lole32 -luuid -lgdi32 -lgdiplus -luser32 -ladvapi32 -lshlwapi
 
 CORE_SRCS := \
 	src/util/crc32.c \
@@ -22,6 +22,9 @@ CORE_SRCS := \
 UI_SRCS := \
 	src/main.c \
 	src/app.c \
+	src/ui/gfx.c \
+	src/ui/theme.c \
+	src/ui/sidebar_ctrl.c \
 	src/ui/task_list.c \
 	src/ui/block_map_ctrl.c \
 	src/ui/thread_view_ctrl.c \
