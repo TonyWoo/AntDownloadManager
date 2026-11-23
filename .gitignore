@@ -1,0 +1,28 @@
+# Build artifacts
+build/
+out/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+*.o
+*.obj
+*.exe
+*.pdb
+*.ilk
+*.exp
+*.lib
+
+# IDE & Editor
+.vs/
+.vscode/
+*.user
+*.suo
+*.sln
+*.vcxproj*
+
+# Runtime download temp files
+*.antpart
+*.antmeta
+*.antmeta.tmp
+tasks.dat
+tasks.dat.tmp

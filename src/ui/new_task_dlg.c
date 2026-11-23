@@ -1,0 +1,298 @@
+#include "ui/new_task_dlg.h"
+#include "app.h"
+#include "resource.h"
+#include "util/url_parser.h"
+
+#define ANT_NEW_DLG_CLASS L"AntNewTaskDialogClass"
+
+typedef struct {
+    AntNewTaskParams *params;
+    HWND hwndUrl;
+    HWND hwndDir;
+    HWND hwndFile;
+    HWND hwndThreads;
+    HWND hwndLimit;
+    HWND hwndAuto;
+    bool user_edited_filename;
+    bool done;
+} NewDlgState;
+
+static void read_clipboard_url(wchar_t *out, size_t cap) {
+    out[0] = L'\0';
+    if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) return;
+    if (!OpenClipboard(NULL)) return;
+    HANDLE h = GetClipboardData(CF_UNICODETEXT);
+    if (h) {
+        const wchar_t *txt = (const wchar_t *)GlobalLock(h);
+        if (txt && ant_is_http_url(txt)) {
+            /* Take first line only */
+            size_t i = 0;
+            while (txt[i] && txt[i] != L'\r' && txt[i] != L'\n' && i + 1 < cap) {
+                out[i] = txt[i];
+                i++;
+            }
+            out[i] = L'\0';
+        }
+        if (txt) GlobalUnlock(h);
+    }
+    CloseClipboard();
+}
+
+static bool browse_folder(HWND owner, wchar_t *path_io, size_t cap) {
+    BROWSEINFOW bi;
+    memset(&bi, 0, sizeof(bi));
+    bi.hwndOwner = owner;
+    bi.lpszTitle = L"选择文件保存目录";
+    bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+    PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
+    if (!pidl) return false;
+    wchar_t chosen[MAX_PATH] = {0};
+    bool ok = SHGetPathFromIDListW(pidl, chosen) != FALSE;
+    CoTaskMemFree(pidl);
+    if (ok && chosen[0]) {
+        ant_wstrcpy(path_io, cap, chosen);
+        return true;
+    }
+    return false;
+}
+
+static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    NewDlgState *st = (NewDlgState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+
+    switch (msg) {
+        case WM_CREATE: {
+            CREATESTRUCTW *cs = (CREATESTRUCTW *)lParam;
+            st = (NewDlgState *)cs->lpCreateParams;
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)st);
+
+            HINSTANCE hi = g_app.hInstance;
+            int y = 14;
+            int lbl_w = 88;
+            int edit_x = 104;
+            int edit_w = 376;
+
+            #define ADD_LABEL(text, yy) do { \
+                HWND hl = CreateWindowExW(0, L"STATIC", (text), WS_CHILD | WS_VISIBLE | SS_RIGHT, \
+                                          10, (yy) + 3, lbl_w, 20, hwnd, NULL, hi, NULL); \
+                SendMessageW(hl, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE); \
+            } while (0)
+
+            ADD_LABEL(L"下载链接:", y);
+            st->hwndUrl = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", st->params->url,
+                                          WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+                                          edit_x, y, edit_w, 24, hwnd, (HMENU)IDC_NEW_URL, hi, NULL);
+            SendMessageW(st->hwndUrl, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
+
+            y += 34;
+            ADD_LABEL(L"保存目录:", y);
+            st->hwndDir = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", st->params->save_dir,
+                                          WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+                                          edit_x, y, edit_w - 78, 24, hwnd, (HMENU)IDC_NEW_DIR, hi, NULL);
+            SendMessageW(st->hwndDir, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
+            HWND hBrowse = CreateWindowExW(0, L"BUTTON", L"浏览...",
+                                           WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                                           edit_x + edit_w - 72, y, 72, 24, hwnd, (HMENU)IDC_NEW_BROWSE, hi, NULL);
+            SendMessageW(hBrowse, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
+
+            y += 34;
+            ADD_LABEL(L"另存文件名:", y);
+            st->hwndFile = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", st->params->filename,
+                                           WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+                                           edit_x, y, edit_w, 24, hwnd, (HMENU)IDC_NEW_FILENAME, hi, NULL);
+            SendMessageW(st->hwndFile, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
+
+            y += 34;
+            ADD_LABEL(L"蚂蚁线程数:", y);
+            st->hwndThreads = CreateWindowExW(0, L"COMBOBOX", NULL,
+                                              WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL,
+                                              edit_x, y, 100, 260, hwnd, (HMENU)IDC_NEW_THREADS, hi, NULL);
+            SendMessageW(st->hwndThreads, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
+            for (int i = 1; i <= ANT_MAX_THREADS; i++) {
+                wchar_t tb[32];
+                swprintf(tb, 32, L"%d 线程", i);
+                SendMessageW(st->hwndThreads, CB_ADDSTRING, 0, (LPARAM)tb);
+            }
+            int def_idx = st->params->thread_count - 1;
+            if (def_idx < 0 || def_idx >= ANT_MAX_THREADS) def_idx = ANT_DEFAULT_THREADS - 1;
+            SendMessageW(st->hwndThreads, CB_SETCURSEL, (WPARAM)def_idx, 0);
+
+            HWND hLimLbl = CreateWindowExW(0, L"STATIC", L"限速 (KB/s, 0=不限):",
+                                           WS_CHILD | WS_VISIBLE | SS_RIGHT,
+                                           edit_x + 114, y + 3, 140, 20, hwnd, NULL, hi, NULL);
+            SendMessageW(hLimLbl, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
+
+            st->hwndLimit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"0",
+                                            WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_NUMBER,
+                                            edit_x + 260, y, 116, 24, hwnd, (HMENU)IDC_NEW_LIMIT, hi, NULL);
+            SendMessageW(st->hwndLimit, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
+
+            y += 36;
+            st->hwndAuto = CreateWindowExW(0, L"BUTTON", L"创建后立即启动多线程下载",
+                                           WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
+                                           edit_x, y, 220, 22, hwnd, (HMENU)IDC_NEW_AUTOSTART, hi, NULL);
+            SendMessageW(st->hwndAuto, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
+            SendMessageW(st->hwndAuto, BM_SETCHECK, BST_CHECKED, 0);
+
+            y += 36;
+            HWND hOk = CreateWindowExW(0, L"BUTTON", L"开始下载",
+                                       WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+                                       edit_x + edit_w - 178, y, 86, 28, hwnd, (HMENU)IDOK, hi, NULL);
+            HWND hCancel = CreateWindowExW(0, L"BUTTON", L"取消",
+                                           WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                                           edit_x + edit_w - 84, y, 84, 28, hwnd, (HMENU)IDCANCEL, hi, NULL);
+            SendMessageW(hOk, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
+            SendMessageW(hCancel, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
+
+            #undef ADD_LABEL
+
+            SetFocus(st->hwndUrl);
+            SendMessageW(st->hwndUrl, EM_SETSEL, 0, -1);
+            return 0;
+        }
+        case WM_COMMAND: {
+            if (!st) break;
+            int id = LOWORD(wParam);
+            int code = HIWORD(wParam);
+            if (id == IDC_NEW_URL && code == EN_CHANGE && !st->user_edited_filename) {
+                wchar_t url[ANT_MAX_URL] = {0};
+                GetWindowTextW(st->hwndUrl, url, ANT_MAX_URL);
+                if (ant_is_http_url(url)) {
+                    wchar_t fname[MAX_PATH] = {0};
+                    ant_extract_filename_from_url(url, fname, MAX_PATH);
+                    SetWindowTextW(st->hwndFile, fname);
+                }
+            } else if (id == IDC_NEW_FILENAME && code == EN_CHANGE) {
+                if (GetFocus() == st->hwndFile) {
+                    st->user_edited_filename = true;
+                }
+            } else if (id == IDC_NEW_BROWSE) {
+                wchar_t dir[MAX_PATH] = {0};
+                GetWindowTextW(st->hwndDir, dir, MAX_PATH);
+                if (browse_folder(hwnd, dir, MAX_PATH)) {
+                    SetWindowTextW(st->hwndDir, dir);
+                }
+            } else if (id == IDOK) {
+                wchar_t url[ANT_MAX_URL] = {0};
+                wchar_t dir[MAX_PATH] = {0};
+                wchar_t fname[MAX_PATH] = {0};
+                wchar_t lim_txt[32] = {0};
+
+                GetWindowTextW(st->hwndUrl, url, ANT_MAX_URL);
+                GetWindowTextW(st->hwndDir, dir, MAX_PATH);
+                GetWindowTextW(st->hwndFile, fname, MAX_PATH);
+                GetWindowTextW(st->hwndLimit, lim_txt, 32);
+
+                if (!ant_is_http_url(url)) {
+                    MessageBoxW(hwnd, L"请输入有效的 http:// 或 https:// 下载链接。", L"提示", MB_ICONWARNING);
+                    SetFocus(st->hwndUrl);
+                    return 0;
+                }
+                if (dir[0] == L'\0') {
+                    MessageBoxW(hwnd, L"请选择有效的保存目录。", L"提示", MB_ICONWARNING);
+                    SetFocus(st->hwndDir);
+                    return 0;
+                }
+
+                ant_wstrcpy(st->params->url, ANT_MAX_URL, url);
+                ant_wstrcpy(st->params->save_dir, MAX_PATH, dir);
+                ant_wstrcpy(st->params->filename, MAX_PATH, fname);
+                int sel = (int)SendMessageW(st->hwndThreads, CB_GETCURSEL, 0, 0);
+                st->params->thread_count = (sel >= 0 && sel < ANT_MAX_THREADS) ? (sel + 1) : ANT_DEFAULT_THREADS;
+                uint64_t kbps = _wcstoui64(lim_txt, NULL, 10);
+                st->params->speed_limit_bps = kbps * 1024ULL;
+                st->params->auto_start = (SendMessageW(st->hwndAuto, BM_GETCHECK, 0, 0) == BST_CHECKED);
+                st->params->accepted = true;
+                st->done = true;
+                DestroyWindow(hwnd);
+            } else if (id == IDCANCEL) {
+                st->params->accepted = false;
+                st->done = true;
+                DestroyWindow(hwnd);
+            }
+            return 0;
+        }
+        case WM_CLOSE:
+            if (st) {
+                st->params->accepted = false;
+                st->done = true;
+            }
+            DestroyWindow(hwnd);
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+bool ant_show_new_task_dialog(HWND hwndParent, const wchar_t *prefill_url, AntNewTaskParams *out) {
+    static bool registered = false;
+    if (!registered) {
+        WNDCLASSEXW wc;
+        memset(&wc, 0, sizeof(wc));
+        wc.cbSize = sizeof(wc);
+        wc.lpfnWndProc = new_dlg_wndproc;
+        wc.hInstance = g_app.hInstance;
+        wc.hIcon = g_app.hIconBig;
+        wc.hIconSm = g_app.hIconSmall;
+        wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+        wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+        wc.lpszClassName = ANT_NEW_DLG_CLASS;
+        RegisterClassExW(&wc);
+        registered = true;
+    }
+
+    memset(out, 0, sizeof(*out));
+    ant_wstrcpy(out->save_dir, MAX_PATH, g_app.last_save_dir);
+    out->thread_count = g_app.last_thread_count > 0 ? g_app.last_thread_count : ANT_DEFAULT_THREADS;
+    out->auto_start = true;
+
+    if (prefill_url && ant_is_http_url(prefill_url)) {
+        ant_wstrcpy(out->url, ANT_MAX_URL, prefill_url);
+    } else {
+        read_clipboard_url(out->url, ANT_MAX_URL);
+    }
+    if (out->url[0]) {
+        ant_extract_filename_from_url(out->url, out->filename, MAX_PATH);
+    }
+
+    NewDlgState st;
+    memset(&st, 0, sizeof(st));
+    st.params = out;
+
+    int dlg_w = 510, dlg_h = 272;
+    RECT pr;
+    int x = CW_USEDEFAULT, y = CW_USEDEFAULT;
+    if (hwndParent && IsWindow(hwndParent) && IsWindowVisible(hwndParent)) {
+        GetWindowRect(hwndParent, &pr);
+        x = pr.left + ((pr.right - pr.left) - dlg_w) / 2;
+        y = pr.top + ((pr.bottom - pr.top) - dlg_h) / 2;
+    } else {
+        x = (GetSystemMetrics(SM_CXSCREEN) - dlg_w) / 2;
+        y = (GetSystemMetrics(SM_CYSCREEN) - dlg_h) / 2;
+    }
+
+    if (hwndParent) EnableWindow(hwndParent, FALSE);
+    HWND hwndDlg = CreateWindowExW(WS_EX_DLGMODALFRAME, ANT_NEW_DLG_CLASS, L"新建下载任务 - 网络蚂蚁",
+                                   WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+                                   x, y, dlg_w, dlg_h, hwndParent, NULL, g_app.hInstance, &st);
+
+    MSG msg;
+    while (!st.done && IsWindow(hwndDlg) && GetMessageW(&msg, NULL, 0, 0)) {
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
+            SendMessageW(hwndDlg, WM_COMMAND, IDCANCEL, 0);
+            continue;
+        }
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN) {
+            SendMessageW(hwndDlg, WM_COMMAND, IDOK, 0);
+            continue;
+        }
+        if (!IsDialogMessageW(hwndDlg, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+
+    if (hwndParent) {
+        EnableWindow(hwndParent, TRUE);
+        SetForegroundWindow(hwndParent);
+    }
+    return out->accepted;
+}
