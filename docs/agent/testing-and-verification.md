@@ -1,0 +1,44 @@
+# Testing & Live Verification Guide
+
+> 适用于编写测试、验证下载引擎正确性或对 Win32 GUI / 剪贴板功能进行自动化与视觉回归。
+
+## 1. 核心单元测试（`tests/test_core.c`）
+
+编译并执行：
+```bat
+cmd /c build.bat
+build\test_core.exe
+```
+
+当前覆盖范围（纯内存/临时文件，无需外网）：
+- `test_crc32`：标准 CRC32 校验向量 (`"123456789"` → `0xCBF43926`)。
+- `test_url_parser`：HTTP/HTTPS 校验、端口与查询串解析、UTF-8 百分比解码文件名、`Content-Disposition` 与 RFC 5987 `filename*=`、剪贴板单行 URL 提取 (`ant_extract_clipboard_url`) 及可下载文件判定 (`ant_is_downloadable_url`，含路径扩展名、查询参数 `filename=` / `response-content-disposition=`、网页过滤、自定义/空扩展名列表)。
+- `test_segment_init_and_steal`：多段初始化与动态分片窃取边界连续性。
+- `test_meta_roundtrip`：`.antmeta` 原子保存、CRC32 校验、冷加载后 `SEG_ACTIVE` 重置为 `SEG_PENDING` 且精确保留偏移。
+
+> 原则：新增任何不依赖窗口句柄的解析、状态机或算法逻辑，都应暴露在 `src/util/` 或 `src/core/` 并在 `tests/test_core.c` 补充 `ASSERT_TRUE` 用例。
+
+## 2. 本地 HTTP 端到端自测（`tests/range_test_server.py`）
+
+```bat
+python tests\range_test_server.py --self-test build\test_core.exe
+```
+
+脚本会在 `127.0.0.1` 随机端口启动本地多线程 HTTP 服务器（非对齐 ~4.01 MB 确定性负载 + SHA-256 校验），连续验证 3 个场景：
+1. **8 线程 Range 并发下载** (`/file.bin`, `206 Partial Content` + `Content-Disposition`) 字节级 SHA-256 一致。
+2. **下载中途暂停 + 冷重启恢复** (`--pause-resume`)：模拟销毁任务对象并重新加载 `.antmeta` 续传至完成，校验 SHA-256。
+3. **不支持 Range 的服务器降级** (`/no-range.bin`, `200 OK`)：自动降级为单流模式下载完整文件，校验 SHA-256。
+
+## 3. Win32 GUI 与剪贴板自动化视觉验证技巧
+
+修改 UI、主题、启动画面或剪贴板监听时，推荐编写一次性 Python (`ctypes` + `Pillow`) 验收脚本（存放在临时目录，勿提交到仓库）：
+
+- **锁屏/受限会话截图**：优先调用 `user32.PrintWindow(hwnd, hdc_mem, 2 /* PW_RENDERFULLCONTENT */)` 而非 `ImageGrab.grab()`，在锁屏或桌面不可抓屏环境下依然能精准截取含 GDI+ 与 `UpdateLayeredWindow` 的窗口内容。
+- **DPI 感知**：抓图脚本需先调用 `shcore.SetProcessDpiAwareness(2)`，否则 `GetWindowRect` 返回逻辑坐标会导致截图裁切错位。
+- **关键自动化消息与窗口类**：
+  - 窗口类：`AntDownloadManagerSplashWnd`、`AntDownloadManagerMainWnd`、`AntDropBasketWnd`、`AntSettingsDialogClass`、`AntNewTaskDialogClass`。
+  - 触发命令 (`PostMessageW(hwndMain, WM_COMMAND, id, 0)`)：
+    - 浅色 / 深色主题：`1204` (`IDM_VIEW_THEME_LIGHT`) / `1205` (`IDM_VIEW_THEME_DARK`)
+    - 打开偏好设置：`1251` (`IDM_TOOLS_SETTINGS`)
+    - 安全退出：`1002` (`IDM_FILE_EXIT`)
+  - 剪贴板联调顺序：先写入普通文本再启动程序 → 验证启动不误弹 → 写入 `https://example.com/index.html` 验证被忽略 → 写入 `https://cdn.example.com/demo.zip` 验证自动弹出 `AntNewTaskDialogClass` 并核验 `IDC_NEW_URL (2201)` 与 `IDC_NEW_FILENAME (2204)` 文本 → 测试结束后清空剪贴板并发送 `IDM_FILE_EXIT` 正常退出。
