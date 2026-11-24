@@ -61,6 +61,210 @@ bool ant_is_http_url(const wchar_t *text) {
            (_wcsnicmp(text, L"https://", 8) == 0 && text[8] != L'\0');
 }
 
+bool ant_extract_clipboard_url(const wchar_t *text, wchar_t *out_url, size_t out_cap) {
+    if (!text || !out_url || out_cap == 0) return false;
+    out_url[0] = L'\0';
+
+    const wchar_t *p = text;
+    while (*p == L' ' || *p == L'\t' || *p == L'\r' || *p == L'\n') p++;
+    if (!ant_is_http_url(p)) return false;
+
+    const wchar_t *start = p;
+    while (*p && *p != L'\r' && *p != L'\n') {
+        p++;
+    }
+    const wchar_t *end = p;
+    while (end > start && (end[-1] == L' ' || end[-1] == L'\t')) {
+        end--;
+    }
+
+    /* Reject multi-line clipboard content (e.g., copied article/paragraph) */
+    while (*p) {
+        if (*p != L' ' && *p != L'\t' && *p != L'\r' && *p != L'\n') {
+            return false;
+        }
+        p++;
+    }
+
+    size_t len = (size_t)(end - start);
+    if (len < 10 || len >= out_cap) return false;
+
+    /* Reject embedded whitespace inside URL */
+    for (size_t i = 0; i < len; i++) {
+        if (start[i] == L' ' || start[i] == L'\t') return false;
+    }
+
+    memcpy(out_url, start, len * sizeof(wchar_t));
+    out_url[len] = L'\0';
+
+    AntParsedUrl parsed;
+    if (!ant_parse_url(out_url, &parsed)) {
+        out_url[0] = L'\0';
+        return false;
+    }
+    if (!wcschr(parsed.host, L'.') && _wcsicmp(parsed.host, L"localhost") != 0) {
+        out_url[0] = L'\0';
+        return false;
+    }
+    return true;
+}
+
+static bool extract_ext_from_segment(const wchar_t *seg, wchar_t *out_ext, size_t cap) {
+    if (!seg || !seg[0] || !out_ext || cap == 0) return false;
+    out_ext[0] = L'\0';
+
+    wchar_t decoded[512];
+    url_decode_utf8_to_wide(seg, decoded, 512);
+
+    /* Strip trailing quotes/spaces/semicolons */
+    size_t len = wcslen(decoded);
+    while (len > 0 && (decoded[len - 1] == L' ' || decoded[len - 1] == L'"' ||
+                       decoded[len - 1] == L'\'' || decoded[len - 1] == L';')) {
+        decoded[--len] = L'\0';
+    }
+
+    const wchar_t *slash = wcsrchr(decoded, L'/');
+    const wchar_t *bslash = wcsrchr(decoded, L'\\');
+    const wchar_t *base = decoded;
+    if (slash && slash + 1 > base) base = slash + 1;
+    if (bslash && bslash + 1 > base) base = bslash + 1;
+
+    const wchar_t *dot = wcsrchr(base, L'.');
+    if (!dot || dot == base) return false;
+    const wchar_t *ext = dot + 1;
+    size_t elen = wcslen(ext);
+    if (elen == 0 || elen > 10 || elen >= cap) return false;
+
+    for (size_t i = 0; i < elen; i++) {
+        if (!iswalnum((wint_t)ext[i])) return false;
+        out_ext[i] = (wchar_t)towlower((wint_t)ext[i]);
+    }
+    out_ext[elen] = L'\0';
+    return true;
+}
+
+static bool ext_matches_list(const wchar_t *ext, const wchar_t *ext_list) {
+    if (!ext || !ext[0]) return false;
+
+    /* Check whether user supplied a non-empty list */
+    bool has_tokens = false;
+    if (ext_list) {
+        const wchar_t *p = ext_list;
+        while (*p) {
+            while (*p == L',' || *p == L';' || *p == L' ' || *p == L'\t' ||
+                   *p == L'|' || *p == L'\r' || *p == L'\n') {
+                p++;
+            }
+            if (!*p) break;
+            if (*p == L'.') p++;
+            const wchar_t *tok_start = p;
+            while (*p && *p != L',' && *p != L';' && *p != L' ' && *p != L'\t' &&
+                   *p != L'|' && *p != L'\r' && *p != L'\n') {
+                p++;
+            }
+            size_t tlen = (size_t)(p - tok_start);
+            if (tlen > 0) {
+                has_tokens = true;
+                if (tlen == wcslen(ext) && _wcsnicmp(tok_start, ext, tlen) == 0) {
+                    return true;
+                }
+            }
+        }
+    }
+
+    if (has_tokens) {
+        return false;
+    }
+
+    /* Empty list fallback: match any file extension except common web page/script types */
+    static const wchar_t *const web_exts[] = {
+        L"html", L"htm", L"shtml", L"xhtml", L"php", L"asp", L"aspx",
+        L"jsp", L"jspx", L"cfm", L"cgi", L"css", L"js", L"mjs", L"do", L"action"
+    };
+    for (size_t i = 0; i < sizeof(web_exts) / sizeof(web_exts[0]); i++) {
+        if (_wcsicmp(ext, web_exts[i]) == 0) return false;
+    }
+    return true;
+}
+
+bool ant_is_downloadable_url(const wchar_t *url, const wchar_t *ext_list) {
+    if (!url || !ant_is_http_url(url)) return false;
+
+    AntParsedUrl parsed;
+    if (!ant_parse_url(url, &parsed)) return false;
+
+    wchar_t path_copy[ANT_MAX_URL];
+    ant_wstrcpy(path_copy, ANT_MAX_URL, parsed.path);
+
+    /* Strip fragment */
+    wchar_t *hash = wcschr(path_copy, L'#');
+    if (hash) *hash = L'\0';
+
+    /* Split query string */
+    wchar_t *query = wcschr(path_copy, L'?');
+    if (query) {
+        *query = L'\0';
+        query++;
+    }
+
+    /* 1. Check path filename extension */
+    size_t plen = wcslen(path_copy);
+    while (plen > 1 && path_copy[plen - 1] == L'/') {
+        path_copy[--plen] = L'\0';
+    }
+    const wchar_t *slash = wcsrchr(path_copy, L'/');
+    const wchar_t *base = slash ? (slash + 1) : path_copy;
+
+    wchar_t ext[16];
+    if (extract_ext_from_segment(base, ext, 16) && ext_matches_list(ext, ext_list)) {
+        return true;
+    }
+
+    /* 2. Check common download filename query parameters */
+    if (query && query[0]) {
+        static const wchar_t *const dl_keys[] = {
+            L"file", L"filename", L"name", L"download", L"dl", L"attname",
+            L"response-content-disposition", L"rscd"
+        };
+        wchar_t *cur = query;
+        while (cur && *cur) {
+            wchar_t *amp = wcschr(cur, L'&');
+            if (amp) *amp = L'\0';
+
+            wchar_t *eq = wcschr(cur, L'=');
+            if (eq && eq > cur && eq[1] != L'\0') {
+                *eq = L'\0';
+                const wchar_t *key = cur;
+                const wchar_t *val = eq + 1;
+
+                bool key_match = false;
+                for (size_t i = 0; i < sizeof(dl_keys) / sizeof(dl_keys[0]); i++) {
+                    if (_wcsicmp(key, dl_keys[i]) == 0) {
+                        key_match = true;
+                        break;
+                    }
+                }
+                if (key_match) {
+                    wchar_t decoded_val[512];
+                    url_decode_utf8_to_wide(val, decoded_val, 512);
+                    /* Handle Content-Disposition inside query param (e.g., S3/OSS signed URLs) */
+                    wchar_t cd_name[MAX_PATH];
+                    if (ant_parse_content_disposition(decoded_val, cd_name, MAX_PATH)) {
+                        if (extract_ext_from_segment(cd_name, ext, 16) && ext_matches_list(ext, ext_list)) {
+                            return true;
+                        }
+                    } else if (extract_ext_from_segment(decoded_val, ext, 16) && ext_matches_list(ext, ext_list)) {
+                        return true;
+                    }
+                }
+            }
+            cur = amp ? (amp + 1) : NULL;
+        }
+    }
+
+    return false;
+}
+
 bool ant_parse_url(const wchar_t *url, AntParsedUrl *out) {
     if (!url || !out) return false;
     memset(out, 0, sizeof(*out));

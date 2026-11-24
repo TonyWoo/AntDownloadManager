@@ -40,6 +40,37 @@ static void test_url_parser(void) {
 
     ASSERT_TRUE(ant_parse_content_disposition(L"attachment; filename*=UTF-8''%E8%9A%82%E8%9A%81.bin", cd_fn, MAX_PATH), "RFC 5987 filename*");
     ASSERT_TRUE(wcscmp(cd_fn, L"蚂蚁.bin") == 0, "RFC 5987 UTF-8 filename");
+
+    /* Clipboard URL extraction & downloadable file detection */
+    wchar_t clip[ANT_MAX_URL];
+    ASSERT_TRUE(ant_extract_clipboard_url(L"  https://cdn.example.com/files/app-v1.3.exe \r\n", clip, ANT_MAX_URL),
+                "extract trimmed single-line URL");
+    ASSERT_TRUE(wcscmp(clip, L"https://cdn.example.com/files/app-v1.3.exe") == 0, "trimmed URL exact value");
+    ASSERT_TRUE(!ant_extract_clipboard_url(L"https://example.com/a.zip\r\nsecond line text", clip, ANT_MAX_URL),
+                "reject multi-line clipboard block");
+    ASSERT_TRUE(!ant_extract_clipboard_url(L"https://example.com/a b.zip", clip, ANT_MAX_URL),
+                "reject URL with embedded space");
+    ASSERT_TRUE(ant_extract_clipboard_url(L"http://localhost:8080/test.bin", clip, ANT_MAX_URL),
+                "accept localhost URL");
+
+    ASSERT_TRUE(ant_is_downloadable_url(L"https://github.com/org/repo/releases/download/v1.0/AntSetup.exe", ANT_DEFAULT_MONITOR_EXTS),
+                "detect .exe release link");
+    ASSERT_TRUE(ant_is_downloadable_url(L"https://cdn.example.com/pkg/archive.tar.gz?token=xyz", ANT_DEFAULT_MONITOR_EXTS),
+                "detect .tar.gz link with query");
+    ASSERT_TRUE(ant_is_downloadable_url(L"https://oss.example.com/dl?filename=report.pdf&sig=1", ANT_DEFAULT_MONITOR_EXTS),
+                "detect filename= query download link");
+    ASSERT_TRUE(ant_is_downloadable_url(L"https://s3.example.com/obj?response-content-disposition=attachment%3B%20filename%3Dbackup.7z", ANT_DEFAULT_MONITOR_EXTS),
+                "detect S3 response-content-disposition download link");
+    ASSERT_TRUE(!ant_is_downloadable_url(L"https://github.com/org/repo", ANT_DEFAULT_MONITOR_EXTS),
+                "reject regular webpage URL");
+    ASSERT_TRUE(!ant_is_downloadable_url(L"https://example.com/index.html", ANT_DEFAULT_MONITOR_EXTS),
+                "reject .html page URL");
+    ASSERT_TRUE(ant_is_downloadable_url(L"https://example.com/custom.myext", L".myext; zip"),
+                "match custom extension list with leading dot");
+    ASSERT_TRUE(ant_is_downloadable_url(L"https://example.com/anyfile.dat", L""),
+                "empty ext list allows non-webpage files");
+    ASSERT_TRUE(!ant_is_downloadable_url(L"https://example.com/page.php", L""),
+                "empty ext list still rejects .php webpage");
 }
 
 static void test_segment_init_and_steal(void) {

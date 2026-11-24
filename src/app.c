@@ -3,9 +3,64 @@
 #include "core/storage.h"
 #include "ui/theme.h"
 #include "ui/gfx.h"
+#include "util/url_parser.h"
 #include "resource.h"
 
 AntApp g_app;
+
+static void get_app_settings_path(wchar_t *out, size_t cap) {
+    wchar_t dir[MAX_PATH];
+    ant_storage_get_app_data_dir(dir, MAX_PATH);
+    swprintf(out, cap, L"%ls\\settings.ini", dir);
+}
+
+void ant_app_load_settings(void) {
+    wchar_t ini[MAX_PATH];
+    get_app_settings_path(ini, MAX_PATH);
+
+    wchar_t def_dir[MAX_PATH];
+    ant_storage_get_default_download_dir(def_dir, MAX_PATH);
+    GetPrivateProfileStringW(L"General", L"SaveDir", def_dir, g_app.last_save_dir, MAX_PATH, ini);
+    if (g_app.last_save_dir[0] == L'\0') {
+        ant_wstrcpy(g_app.last_save_dir, MAX_PATH, def_dir);
+    }
+
+    int threads = (int)GetPrivateProfileIntW(L"General", L"Threads", ANT_DEFAULT_THREADS, ini);
+    if (threads < 1) threads = 1;
+    if (threads > ANT_MAX_THREADS) threads = ANT_MAX_THREADS;
+    g_app.last_thread_count = threads;
+
+    g_app.basket_visible = GetPrivateProfileIntW(L"UI", L"BasketVisible", 1, ini) != 0;
+    g_app.basket_topmost = GetPrivateProfileIntW(L"UI", L"BasketTopmost", 1, ini) != 0;
+    g_app.show_splash = GetPrivateProfileIntW(L"UI", L"ShowSplash", 1, ini) != 0;
+
+    g_app.clipboard_monitor = GetPrivateProfileIntW(L"Clipboard", L"Enabled", 1, ini) != 0;
+    /* Sentinel detects whether key was ever stored (allowing intentional empty list) */
+    wchar_t buf[512];
+    GetPrivateProfileStringW(L"Clipboard", L"Extensions", L"__ANT_DEFAULT__", buf, 512, ini);
+    if (wcscmp(buf, L"__ANT_DEFAULT__") == 0) {
+        ant_wstrcpy(g_app.clipboard_exts, 512, ANT_DEFAULT_MONITOR_EXTS);
+    } else {
+        ant_wstrcpy(g_app.clipboard_exts, 512, buf);
+    }
+}
+
+void ant_app_save_settings(void) {
+    wchar_t ini[MAX_PATH];
+    get_app_settings_path(ini, MAX_PATH);
+
+    wchar_t num[32];
+    WritePrivateProfileStringW(L"General", L"SaveDir", g_app.last_save_dir, ini);
+    swprintf(num, 32, L"%d", g_app.last_thread_count);
+    WritePrivateProfileStringW(L"General", L"Threads", num, ini);
+
+    WritePrivateProfileStringW(L"UI", L"BasketVisible", g_app.basket_visible ? L"1" : L"0", ini);
+    WritePrivateProfileStringW(L"UI", L"BasketTopmost", g_app.basket_topmost ? L"1" : L"0", ini);
+    WritePrivateProfileStringW(L"UI", L"ShowSplash", g_app.show_splash ? L"1" : L"0", ini);
+
+    WritePrivateProfileStringW(L"Clipboard", L"Enabled", g_app.clipboard_monitor ? L"1" : L"0", ini);
+    WritePrivateProfileStringW(L"Clipboard", L"Extensions", g_app.clipboard_exts, ini);
+}
 
 void ant_app_init(HINSTANCE hInst) {
     memset(&g_app, 0, sizeof(g_app));
@@ -14,12 +69,24 @@ void ant_app_init(HINSTANCE hInst) {
     g_app.last_thread_count = ANT_DEFAULT_THREADS;
     g_app.basket_visible = true;
     g_app.basket_topmost = true;
+    g_app.clipboard_monitor = true;
+    g_app.show_splash = true;
     g_app.current_category = CAT_ALL;
+    ant_wstrcpy(g_app.clipboard_exts, 512, ANT_DEFAULT_MONITOR_EXTS);
 
-    ant_storage_get_default_download_dir(g_app.last_save_dir, MAX_PATH);
+    ant_app_load_settings();
 
-    g_app.hIconBig = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON, 32, 32, LR_DEFAULTCOLOR);
-    g_app.hIconSmall = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR);
+    int big_cx = GetSystemMetrics(SM_CXICON);
+    int big_cy = GetSystemMetrics(SM_CYICON);
+    int sm_cx  = GetSystemMetrics(SM_CXSMICON);
+    int sm_cy  = GetSystemMetrics(SM_CYSMICON);
+    if (big_cx <= 0) big_cx = 32;
+    if (big_cy <= 0) big_cy = 32;
+    if (sm_cx  <= 0) sm_cx  = 16;
+    if (sm_cy  <= 0) sm_cy  = 16;
+
+    g_app.hIconBig = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON, big_cx, big_cy, LR_DEFAULTCOLOR);
+    g_app.hIconSmall = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON, sm_cx, sm_cy, LR_DEFAULTCOLOR);
 
     HDC hdc = GetDC(NULL);
     int logpy = GetDeviceCaps(hdc, LOGPIXELSY);
@@ -61,6 +128,7 @@ void ant_app_shutdown(void) {
     }
 
     ant_storage_save_task_list(g_app.tasks, g_app.task_count);
+    ant_app_save_settings();
 
     for (int i = 0; i < g_app.task_count; i++) {
         ant_task_destroy(g_app.tasks[i]);

@@ -1,5 +1,6 @@
 #include "ui/new_task_dlg.h"
 #include "ui/theme.h"
+#include "ui/gfx.h"
 #include "app.h"
 #include "resource.h"
 #include "util/url_parser.h"
@@ -14,6 +15,7 @@ typedef struct {
     HWND hwndThreads;
     HWND hwndLimit;
     HWND hwndAuto;
+    bool auto_start;
     bool user_edited_filename;
     bool done;
 } NewDlgState;
@@ -127,11 +129,11 @@ static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             SendMessageW(st->hwndLimit, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
 
             y += 36;
+            st->auto_start = true;
             st->hwndAuto = CreateWindowExW(0, L"BUTTON", L"创建后立即启动多线程下载",
-                                           WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
-                                           edit_x, y, 220, 22, hwnd, (HMENU)IDC_NEW_AUTOSTART, hi, NULL);
+                                           WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+                                           edit_x, y, 250, 24, hwnd, (HMENU)IDC_NEW_AUTOSTART, hi, NULL);
             SendMessageW(st->hwndAuto, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
-            SendMessageW(st->hwndAuto, BM_SETCHECK, BST_CHECKED, 0);
 
             y += 38;
             HWND hOk = CreateWindowExW(0, L"BUTTON", L"开始下载",
@@ -174,6 +176,12 @@ static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
         }
         case WM_DRAWITEM: {
             DRAWITEMSTRUCT *dis = (DRAWITEMSTRUCT *)lParam;
+            if (st && dis->CtlID == IDC_NEW_AUTOSTART) {
+                wchar_t txt[128] = {0};
+                GetWindowTextW(dis->hwndItem, txt, 128);
+                ant_gfx_draw_checkbox(dis->hDC, dis->rcItem, txt, st->auto_start, false, g_app.hFontUI);
+                return TRUE;
+            }
             const AntThemeColors *c = ant_theme_colors();
             bool dark = ant_theme_is_dark();
             bool pressed = (dis->itemState & ODS_SELECTED) != 0;
@@ -208,6 +216,9 @@ static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                 }
             } else if (id == IDC_NEW_FILENAME && code == EN_CHANGE) {
                 if (GetFocus() == st->hwndFile) st->user_edited_filename = true;
+            } else if (id == IDC_NEW_AUTOSTART) {
+                st->auto_start = !st->auto_start;
+                InvalidateRect(st->hwndAuto, NULL, FALSE);
             } else if (id == IDC_NEW_BROWSE) {
                 wchar_t dir[MAX_PATH] = {0};
                 GetWindowTextW(st->hwndDir, dir, MAX_PATH);
@@ -241,7 +252,7 @@ static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                 st->params->thread_count = (sel >= 0 && sel < ANT_MAX_THREADS) ? (sel + 1) : ANT_DEFAULT_THREADS;
                 uint64_t kbps = _wcstoui64(lim_txt, NULL, 10);
                 st->params->speed_limit_bps = kbps * 1024ULL;
-                st->params->auto_start = (SendMessageW(st->hwndAuto, BM_GETCHECK, 0, 0) == BST_CHECKED);
+                st->params->auto_start = st->auto_start;
                 st->params->accepted = true;
                 st->done = true;
                 DestroyWindow(hwnd);
@@ -263,7 +274,7 @@ static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-bool ant_show_new_task_dialog(HWND hwndParent, const wchar_t *prefill_url, AntNewTaskParams *out) {
+bool ant_show_new_task_dialog_ex(HWND hwndParent, const wchar_t *prefill_url, bool from_clipboard, AntNewTaskParams *out) {
     static bool registered = false;
     if (!registered) {
         WNDCLASSEXW wc;
@@ -292,22 +303,33 @@ bool ant_show_new_task_dialog(HWND hwndParent, const wchar_t *prefill_url, AntNe
     memset(&st, 0, sizeof(st));
     st.params = out;
 
+    bool parent_active_visible = (hwndParent && IsWindow(hwndParent) && IsWindowVisible(hwndParent) && !IsIconic(hwndParent));
     int dlg_w = 514, dlg_h = 278;
     RECT pr;
     int x = CW_USEDEFAULT, y = CW_USEDEFAULT;
-    if (hwndParent && IsWindow(hwndParent) && IsWindowVisible(hwndParent)) {
+    if (parent_active_visible && !from_clipboard) {
         GetWindowRect(hwndParent, &pr);
         x = pr.left + ((pr.right - pr.left) - dlg_w) / 2;
         y = pr.top + ((pr.bottom - pr.top) - dlg_h) / 2;
     } else {
-        x = (GetSystemMetrics(SM_CXSCREEN) - dlg_w) / 2;
-        y = (GetSystemMetrics(SM_CYSCREEN) - dlg_h) / 2;
+        RECT wa;
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+        x = wa.left + ((wa.right - wa.left) - dlg_w) / 2;
+        y = wa.top + ((wa.bottom - wa.top) - dlg_h) / 2;
     }
 
-    if (hwndParent) EnableWindow(hwndParent, FALSE);
-    HWND hwndDlg = CreateWindowExW(WS_EX_DLGMODALFRAME, ANT_NEW_DLG_CLASS, L"新建下载任务 - 网络蚂蚁",
+    HWND owner = (from_clipboard && !parent_active_visible) ? NULL : hwndParent;
+    DWORD ex_style = WS_EX_DLGMODALFRAME | (from_clipboard ? WS_EX_TOPMOST : 0);
+    const wchar_t *title = from_clipboard ? L"新建下载任务 (剪贴板检测) - 网络蚂蚁" : L"新建下载任务 - 网络蚂蚁";
+
+    if (hwndParent && parent_active_visible) EnableWindow(hwndParent, FALSE);
+    HWND hwndDlg = CreateWindowExW(ex_style, ANT_NEW_DLG_CLASS, title,
                                    WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
-                                   x, y, dlg_w, dlg_h, hwndParent, NULL, g_app.hInstance, &st);
+                                   x, y, dlg_w, dlg_h, owner, NULL, g_app.hInstance, &st);
+    if (hwndDlg && from_clipboard) {
+        SetWindowPos(hwndDlg, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        SetForegroundWindow(hwndDlg);
+    }
 
     MSG msg;
     while (!st.done && IsWindow(hwndDlg) && GetMessageW(&msg, NULL, 0, 0)) {
@@ -325,9 +347,13 @@ bool ant_show_new_task_dialog(HWND hwndParent, const wchar_t *prefill_url, AntNe
         }
     }
 
-    if (hwndParent) {
+    if (hwndParent && parent_active_visible) {
         EnableWindow(hwndParent, TRUE);
         SetForegroundWindow(hwndParent);
     }
     return out->accepted;
+}
+
+bool ant_show_new_task_dialog(HWND hwndParent, const wchar_t *prefill_url, AntNewTaskParams *out) {
+    return ant_show_new_task_dialog_ex(hwndParent, prefill_url, false, out);
 }

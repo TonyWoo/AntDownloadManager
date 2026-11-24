@@ -2,6 +2,7 @@
 #include "app.h"
 #include "resource.h"
 #include "ui/main_window.h"
+#include "ui/splash_wnd.h"
 #include "ui/sidebar_ctrl.h"
 #include "ui/task_list.h"
 #include "ui/block_map_ctrl.h"
@@ -32,6 +33,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR lpCmdLin
 
     ant_app_init(hInstance);
 
+    HWND hwndSplash = NULL;
+    if (g_app.show_splash) {
+        hwndSplash = ant_splash_create(hInstance);
+    }
+
+    if (hwndSplash) {
+        ant_splash_animate_to(hwndSplash, 0.24f, L"正在初始化矢量渲染引擎与界面主题...", 180);
+    }
+
     ant_sidebar_register(hInstance);
     ant_task_list_register(hInstance);
     ant_block_map_register(hInstance);
@@ -41,26 +51,44 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR lpCmdLin
     ant_basket_register(hInstance);
     ant_main_window_register(hInstance);
 
+    if (hwndSplash) {
+        ant_splash_animate_to(hwndSplash, 0.54f, L"正在加载多线程下载内核与断点存储...", 210);
+    }
+
     HWND hwndMain = ant_main_window_create(hInstance);
     if (!hwndMain) {
+        if (hwndSplash) ant_splash_close(hwndSplash);
         ant_app_shutdown();
         OleUninitialize();
         if (hMutex) CloseHandle(hMutex);
         return 1;
     }
 
+    if (hwndSplash) {
+        if (ant_splash_animate_to(hwndSplash, 0.85f, L"正在恢复任务列表与启动剪贴板监控...", 220)) {
+            ant_splash_animate_to(hwndSplash, 1.00f, L"准备就绪", 180);
+        }
+        ant_splash_close(hwndSplash);
+    }
+
     ShowWindow(hwndMain, nCmdShow);
     UpdateWindow(hwndMain);
+    if (g_app.basket_visible && g_app.hwndBasket) {
+        ShowWindow(g_app.hwndBasket, SW_SHOWNOACTIVATE);
+    }
 
-    /* Global keyboard accelerators: Ctrl+N (New Task), Ctrl+T (Toggle Dark/Light Theme) */
-    ACCEL accels[2];
+    /* Global keyboard accelerators: Ctrl+N (New Task), Ctrl+T (Toggle Theme), Ctrl+, (Settings) */
+    ACCEL accels[3];
     accels[0].fVirt = FCONTROL | FVIRTKEY;
     accels[0].key = 'N';
     accels[0].cmd = IDM_FILE_NEW;
     accels[1].fVirt = FCONTROL | FVIRTKEY;
     accels[1].key = 'T';
     accels[1].cmd = IDM_VIEW_THEME_TOGGLE;
-    HACCEL hAccel = CreateAcceleratorTableW(accels, 2);
+    accels[2].fVirt = FCONTROL | FVIRTKEY;
+    accels[2].key = VK_OEM_COMMA;
+    accels[2].cmd = IDM_TOOLS_SETTINGS;
+    HACCEL hAccel = CreateAcceleratorTableW(accels, 3);
 
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {

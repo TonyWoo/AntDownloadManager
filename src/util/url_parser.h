@@ -10,7 +10,14 @@ typedef struct {
     bool is_https;
 } AntParsedUrl;
 
+#define ANT_DEFAULT_MONITOR_EXTS \
+    L"zip,rar,7z,tar,gz,tgz,bz2,xz,zst,iso,img,dmg,exe,msi,msix,cab,apk,ipa,deb,rpm,bin," \
+    L"pdf,doc,docx,xls,xlsx,ppt,pptx,epub,mobi,mp4,mkv,avi,mov,wmv,flv,webm,m4v,ts," \
+    L"mp3,flac,wav,aac,ogg,m4a,wma,jpg,jpeg,png,gif,webp,bmp,svg,psd,torrent,pkg,whl,jar,dll"
+
 bool ant_is_http_url(const wchar_t *text);
+bool ant_extract_clipboard_url(const wchar_t *text, wchar_t *out_url, size_t out_cap);
+bool ant_is_downloadable_url(const wchar_t *url, const wchar_t *ext_list);
 bool ant_parse_url(const wchar_t *url, AntParsedUrl *out);
 void ant_extract_filename_from_url(const wchar_t *url, wchar_t *out, size_t out_cap);
 bool ant_parse_content_disposition(const wchar_t *header, wchar_t *out, size_t out_cap);

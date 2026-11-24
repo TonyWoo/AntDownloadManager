@@ -2,6 +2,7 @@
 #define ANT_RESOURCE_H
 
 #define IDI_APP_ICON            101
+#define IDB_APP_LOGO            102
 
 /* Menu & Toolbar Command IDs */
 #define IDM_FILE_NEW            1001
@@ -25,6 +26,9 @@
 #define IDM_VIEW_THEME_DARK     1205
 #define IDM_VIEW_THEME_TOGGLE   1206
 #define IDM_VIEW_MENU_POPUP     1207
+
+#define IDM_TOOLS_SETTINGS          1251
+#define IDM_TOOLS_CLIPBOARD_MONITOR 1252
 
 #define IDM_HELP_ABOUT          1301
 
@@ -54,5 +58,16 @@
 #define IDC_NEW_AUTOSTART       2207
 #define IDC_NEW_OK              IDOK
 #define IDC_NEW_CANCEL          IDCANCEL
+
+/* Settings Dialog Control IDs */
+#define IDC_SET_CLIP_ENABLE     2301
+#define IDC_SET_CLIP_EXTS       2302
+#define IDC_SET_CLIP_RESET      2303
+#define IDC_SET_SAVE_DIR        2304
+#define IDC_SET_BROWSE_DIR      2305
+#define IDC_SET_THREADS         2306
+#define IDC_SET_BASKET_SHOW     2307
+#define IDC_SET_BASKET_TOP      2308
+#define IDC_SET_SHOW_SPLASH     2309
 
 #endif /* ANT_RESOURCE_H */

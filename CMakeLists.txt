@@ -24,6 +24,8 @@ set(APP_SOURCES
     src/ui/speed_graph_ctrl.c
     src/ui/log_panel.c
     src/ui/new_task_dlg.c
+    src/ui/settings_dlg.c
+    src/ui/splash_wnd.c
     src/ui/tray_icon.c
     src/ui/drop_basket.c
     src/ui/main_window.c

@@ -2,6 +2,7 @@
 #include "resource.h"
 
 IDI_APP_ICON ICON "ant.ico"
+IDB_APP_LOGO RCDATA "logo.png"
 
 1 RT_MANIFEST "app.manifest"
 

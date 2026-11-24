@@ -14,5 +14,6 @@ typedef struct {
 } AntNewTaskParams;
 
 bool ant_show_new_task_dialog(HWND hwndParent, const wchar_t *prefill_url, AntNewTaskParams *out);
+bool ant_show_new_task_dialog_ex(HWND hwndParent, const wchar_t *prefill_url, bool from_clipboard, AntNewTaskParams *out);
 
 #endif /* ANT_NEW_TASK_DLG_H */

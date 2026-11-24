@@ -31,6 +31,8 @@ UI_SRCS := \
 	src/ui/speed_graph_ctrl.c \
 	src/ui/log_panel.c \
 	src/ui/new_task_dlg.c \
+	src/ui/settings_dlg.c \
+	src/ui/splash_wnd.c \
 	src/ui/tray_icon.c \
 	src/ui/drop_basket.c \
 	src/ui/main_window.c
@@ -54,7 +56,7 @@ build/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(RES_OBJ): res/app.rc res/resource.h res/app.manifest res/ant.ico
+$(RES_OBJ): res/app.rc res/resource.h res/app.manifest res/ant.ico res/logo.png
 	@mkdir -p $(dir $@)
 	$(WINDRES) -Ires -O coff res/app.rc -o $@
 

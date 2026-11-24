@@ -24,12 +24,17 @@ typedef struct {
     int last_thread_count;
     bool basket_visible;
     bool basket_topmost;
+    bool clipboard_monitor;
+    wchar_t clipboard_exts[512];
+    bool show_splash;
     bool exiting;
 } AntApp;
 
 extern AntApp g_app;
 
 void ant_app_init(HINSTANCE hInst);
+void ant_app_load_settings(void);
+void ant_app_save_settings(void);
 void ant_app_load_saved_tasks(HWND notify_hwnd);
 void ant_app_shutdown(void);
 

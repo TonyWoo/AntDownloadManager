@@ -1,5 +1,6 @@
 #include "ui/drop_basket.h"
 #include "ui/theme.h"
+#include "ui/gfx.h"
 #include "app.h"
 #include "resource.h"
 #include "util/url_parser.h"
@@ -190,7 +191,7 @@ static void paint_basket(HWND hwnd, BasketState *st) {
         DeleteObject(stripBr);
     }
 
-    if (g_app.hIconBig) {
+    if (!ant_gfx_draw_app_logo(memDC, 8.0f, 12.0f, 32.0f, 32.0f) && g_app.hIconBig) {
         DrawIconEx(memDC, 10, 14, g_app.hIconBig, 28, 28, 0, NULL, DI_NORMAL);
     }
 
@@ -256,6 +257,10 @@ static void show_basket_menu(HWND hwnd, BasketState *st) {
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hMenu, MF_STRING, IDM_VIEW_THEME_TOGGLE,
                 ant_theme_is_dark() ? L"切换为浅色经典风格" : L"切换为深色现代扁平风");
+    AppendMenuW(hMenu, MF_STRING | (g_app.clipboard_monitor ? MF_CHECKED : 0),
+                IDM_TOOLS_CLIPBOARD_MONITOR, L"监控剪贴板自动捕获下载");
+    AppendMenuW(hMenu, MF_STRING, IDM_TOOLS_SETTINGS, L"偏好设置...");
+    AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hMenu, MF_STRING | (g_app.basket_topmost ? MF_CHECKED : 0),
                 IDM_VIEW_TOPMOST_BASKET, L"始终置顶");
     AppendMenuW(hMenu, MF_STRING, IDM_VIEW_BASKET, L"隐藏悬浮蚂蚁篮");
@@ -337,7 +342,7 @@ HWND ant_basket_create(HWND hwndMain, HINSTANCE hInst) {
 
     DWORD exStyle = WS_EX_TOOLWINDOW | (g_app.basket_topmost ? WS_EX_TOPMOST : 0);
     return CreateWindowExW(exStyle, ANT_BASKET_CLASS, L"蚂蚁篮",
-                           WS_POPUP | (g_app.basket_visible ? WS_VISIBLE : 0),
+                           WS_POPUP,
                            x, y, BASKET_W, BASKET_H, NULL, NULL, hInst, hwndMain);
 }
 
