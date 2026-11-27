@@ -7,7 +7,7 @@
 #include <math.h>
 #include <ole2.h>
 
-#define ANT_SPLASH_CLASS L"AntDownloadManagerSplashWnd"
+#define ANT_SPLASH_CLASS ANT_BRAND_SPLASH_CLASS
 
 /* Direct GDI+ Flat API bindings for PixelFormat32bppPARGB layered surface rendering */
 typedef int GpStatus;
@@ -325,7 +325,7 @@ static void render_splash(HWND hwnd, SplashState *st) {
         ARGB sub_col   = dark ? 0xFF94A3B8U : 0xFF475569U;
         ARGB mute_col  = dark ? 0xFF64748BU : 0xFF94A3B8U;
 
-        sp_draw_text(g, L"AntDownloadManager", tx, cy + 40.0f * s, tw, 32.0f * s,
+        sp_draw_text(g, ANT_BRAND_EN, tx, cy + 40.0f * s, tw, 32.0f * s,
                      L"Segoe UI", 23.0f * s, true, title_col, 0, 1);
 
         /* Version badge pill */
@@ -334,7 +334,7 @@ static void render_splash(HWND hwnd, SplashState *st) {
         sp_fill_round(g, pill_x, pill_y, 64.0f * s, 20.0f * s, 10.0f * s,
                       dark ? 0x2E38BDF8U : 0x1F0078D7U,
                       dark ? 0x6638BDF8U : 0x550078D7U, 1.0f * s);
-        sp_draw_text(g, L"v1.3 Pro", pill_x, pill_y, 64.0f * s, 20.0f * s,
+        sp_draw_text(g, ANT_BRAND_BADGE, pill_x, pill_y, 64.0f * s, 20.0f * s,
                      L"Segoe UI", 10.5f * s, true, dark ? 0xFF38BDF8U : 0xFF0078D7U, 1, 1);
 
         sp_draw_text(g, ant_tr(STR_SPLASH_SUBTITLE),
@@ -556,7 +556,7 @@ HWND ant_splash_create(HINSTANCE hInst) {
     st->logoImg = sp_load_logo_png(hInst);
 
     HWND hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-                                ANT_SPLASH_CLASS, L"AntDownloadManager",
+                                ANT_SPLASH_CLASS, ANT_BRAND_EN,
                                 WS_POPUP,
                                 win_x, win_y, win_w, win_h,
                                 NULL, NULL, hInst, NULL);

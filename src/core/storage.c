@@ -278,14 +278,43 @@ bool ant_storage_finalize(AntTask *task, wchar_t *err_buf, size_t err_cap) {
     return true;
 }
 
+static void migrate_legacy_data_if_needed(const wchar_t *base, const wchar_t *new_dir) {
+    static volatile LONG migrated = 0;
+    if (InterlockedCompareExchange(&migrated, 1, 0) != 0) return;
+
+    static const wchar_t *const legacy_dirs[] = { L"NetAntX", L"AntDownloadManager" };
+    static const wchar_t *const files[2] = { L"settings.ini", L"tasks.dat" };
+
+    for (int d = 0; d < (int)(sizeof(legacy_dirs) / sizeof(legacy_dirs[0])); d++) {
+        if (_wcsicmp(legacy_dirs[d], ANT_BRAND_DATA_DIR) == 0) continue;
+        wchar_t old_dir[MAX_PATH] = {0};
+        swprintf(old_dir, MAX_PATH, L"%ls\\%ls", base, legacy_dirs[d]);
+        DWORD attr = GetFileAttributesW(old_dir);
+        if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY)) continue;
+
+        for (int i = 0; i < 2; i++) {
+            wchar_t src[MAX_PATH] = {0};
+            wchar_t dst[MAX_PATH] = {0};
+            swprintf(src, MAX_PATH, L"%ls\\%ls", old_dir, files[i]);
+            swprintf(dst, MAX_PATH, L"%ls\\%ls", new_dir, files[i]);
+            if (GetFileAttributesW(src) != INVALID_FILE_ATTRIBUTES &&
+                GetFileAttributesW(dst) == INVALID_FILE_ATTRIBUTES) {
+                CopyFileW(src, dst, TRUE);
+            }
+        }
+    }
+}
+
 void ant_storage_get_app_data_dir(wchar_t *out, size_t cap) {
     wchar_t base[MAX_PATH] = {0};
     if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_LOCAL_APPDATA, NULL, 0, base))) {
-        swprintf(out, cap, L"%ls\\AntDownloadManager", base);
+        swprintf(out, cap, L"%ls\\%ls", base, ANT_BRAND_DATA_DIR);
+        ant_storage_ensure_dir(out);
+        migrate_legacy_data_if_needed(base, out);
     } else {
         GetCurrentDirectoryW((DWORD)cap, out);
+        ant_storage_ensure_dir(out);
     }
-    ant_storage_ensure_dir(out);
 }
 
 void ant_storage_get_default_download_dir(wchar_t *out, size_t cap) {

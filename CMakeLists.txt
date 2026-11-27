@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
-project(AntDownloadManager C)
+set(APP_NAME "AntGet")
+project(${APP_NAME} C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -34,11 +35,11 @@ set(APP_SOURCES
     res/app.rc
 )
 
-add_executable(AntDownloadManager WIN32 ${APP_SOURCES})
-target_include_directories(AntDownloadManager PRIVATE src res)
-target_compile_definitions(AntDownloadManager PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0601)
+add_executable(${APP_NAME} WIN32 ${APP_SOURCES})
+target_include_directories(${APP_NAME} PRIVATE src res)
+target_compile_definitions(${APP_NAME} PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0601)
 
-target_link_libraries(AntDownloadManager PRIVATE
+target_link_libraries(${APP_NAME} PRIVATE
     winhttp
     comctl32
     comdlg32
@@ -53,10 +54,10 @@ target_link_libraries(AntDownloadManager PRIVATE
 )
 
 if(MSVC)
-    target_compile_options(AntDownloadManager PRIVATE /W4 /utf-8 /D_CRT_SECURE_NO_WARNINGS)
+    target_compile_options(${APP_NAME} PRIVATE /W4 /utf-8 /D_CRT_SECURE_NO_WARNINGS)
 elseif(MINGW)
-    target_compile_options(AntDownloadManager PRIVATE -Wall -Wextra -Wno-unused-parameter -finput-charset=UTF-8 -municode)
-    target_link_options(AntDownloadManager PRIVATE -municode -static-libgcc)
+    target_compile_options(${APP_NAME} PRIVATE -Wall -Wextra -Wno-unused-parameter -finput-charset=UTF-8 -municode)
+    target_link_options(${APP_NAME} PRIVATE -municode -static-libgcc)
 endif()
 
 # Unit test executable for core logic

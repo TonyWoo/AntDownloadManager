@@ -1,10 +1,10 @@
-# AGENTS.md — AntDownloadManager
+# AGENTS.md — AntGet (网络蚂蚁)
 
 > 本文档面向 AI Coding Agent，采用**渐进式披露（Progressive Disclosure）**：仅在根目录保留全局约束、构建命令与路由索引；修改特定子系统前，请按下方路由表按需读取 `docs/agent/` 下的专题文档，避免一次性加载无关上下文。
 
 ## 项目概览
 
-**AntDownloadManager（网络蚂蚁下载器）** 是基于 **纯 C（C11）+ 原生 Win32 API + GDI+ Flat API + WinHTTP** 的 Windows 多线程断点续传下载器，**零第三方运行时依赖**，目标平台 Windows 7+（`_WIN32_WINNT=0x0601`）。
+**AntGet（网络蚂蚁）** 是基于 **纯 C（C11）+ 原生 Win32 API + GDI+ Flat API + WinHTTP** 的 Windows 多线程断点续传下载器，**零第三方运行时依赖**，目标平台 Windows 7+（`_WIN32_WINNT=0x0601`）。应用品牌与版本号统一定义在 [res/app_brand.h](res/app_brand.h)（单一事实源，C 代码与 `.rc` 共享）。
 
 ## 常用构建与验证命令
 
@@ -40,7 +40,7 @@ python tests\range_test_server.py --self-test build\test_core.exe
 3. **核心逻辑与 UI 严格解耦**：`test_core.exe` 仅链接 `src/util/` + `src/core/`，不链接 `src/ui/`；任何可单元测试的纯逻辑（如 URL 规则、分片算法、序列化）都应放在 `src/util/` 或 `src/core/`，禁止反向依赖 `src/ui/`。
 4. **线程安全与 UI 快照隔离**：工作线程不得直接操作 HWND/GDI；所有状态变更通过 `task->lock` 保护，跨线程通知仅使用 `PostMessageW(..., WM_APP_TASK_EVENT, ...)`；UI 渲染统一通过 `ant_task_capture_snapshot()` 获取无锁快照。
 5. **双主题与深色模式规范**：所有界面色值必须从 `ant_theme_colors()` 读取，禁止硬编码颜色；对话框中的复选框必须使用 `BS_OWNERDRAW` + `ant_gfx_draw_checkbox()`（ComCtl32 v6 视觉样式下原生 `BS_AUTOCHECKBOX` 在深色模式会忽略 `SetTextColor` 导致黑字不可读）。
-6. **运行时数据路径**：用户配置 (`settings.ini`) 与任务数据库 (`tasks.dat`) 统一保存在 `%LOCALAPPDATA%\AntDownloadManager\`，不得写入可执行文件目录。
+6. **运行时数据路径**：用户配置 (`settings.ini`) 与任务数据库 (`tasks.dat`) 统一保存在 `%LOCALAPPDATA%\<ANT_BRAND_DATA_DIR>\`（当前为 `%LOCALAPPDATA%\AntGet\`，首次启动自动兼容迁移旧目录 `NetAntX` / `AntDownloadManager`），不得写入可执行文件目录。
 
 ## 按需深入阅读（Progressive Disclosure）
 

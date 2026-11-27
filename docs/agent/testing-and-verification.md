@@ -36,7 +36,7 @@ python tests\range_test_server.py --self-test build\test_core.exe
 - **锁屏/受限会话截图**：优先调用 `user32.PrintWindow(hwnd, hdc_mem, 2 /* PW_RENDERFULLCONTENT */)` 而非 `ImageGrab.grab()`，在锁屏或桌面不可抓屏环境下依然能精准截取含 GDI+ 与 `UpdateLayeredWindow` 的窗口内容。
 - **DPI 感知**：抓图脚本需先调用 `shcore.SetProcessDpiAwareness(2)`，否则 `GetWindowRect` 返回逻辑坐标会导致截图裁切错位。
 - **关键自动化消息与窗口类**：
-  - 窗口类：`AntDownloadManagerSplashWnd`、`AntDownloadManagerMainWnd`、`AntDropBasketWnd`、`AntSettingsDialogClass`、`AntNewTaskDialogClass`。
+  - 窗口类：`AntGetSplashWnd`、`AntGetMainWnd`（由 `res/app_brand.h` 派生）、`AntDropBasketWnd`、`AntSettingsDialogClass`、`AntNewTaskDialogClass`、`AntAboutDialogClass`。
   - 触发命令 (`PostMessageW(hwndMain, WM_COMMAND, id, 0)`)：
     - 浅色 / 深色主题：`1204` (`IDM_VIEW_THEME_LIGHT`) / `1205` (`IDM_VIEW_THEME_DARK`)
     - 打开偏好设置：`1251` (`IDM_TOOLS_SETTINGS`)

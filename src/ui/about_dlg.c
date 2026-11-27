@@ -132,7 +132,7 @@ static LRESULT CALLBACK about_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 int cur_y = spx(s, 22.0f);
 
                 RECT rcTitle = { text_x, cur_y, text_r, cur_y + spx(s, 30.0f) };
-                ant_gfx_draw_text(memDC, L"AntDownloadManager", rcTitle,
+                ant_gfx_draw_text(memDC, ANT_BRAND_EN, rcTitle,
                                   L"Segoe UI", 21.0f * s, true,
                                   ant_argb(255, c->text_primary), 0, 1);
                 cur_y += spx(s, 34.0f);
@@ -142,7 +142,7 @@ static LRESULT CALLBACK about_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 uint32_t badge_bg = dark ? ant_argb(44, c->accent) : ant_argb(28, c->accent);
                 uint32_t badge_bd = dark ? ant_argb(120, c->accent) : ant_argb(90, c->accent);
                 ant_gfx_round_rect_alpha(memDC, rcBadge, 11.0f * s, badge_bg, badge_bd, 1.0f);
-                ant_gfx_draw_text(memDC, L"v1.3 Pro", rcBadge,
+                ant_gfx_draw_text(memDC, ANT_BRAND_BADGE, rcBadge,
                                   L"Segoe UI", 11.5f * s, true,
                                   ant_argb(255, c->accent), 1, 1);
 

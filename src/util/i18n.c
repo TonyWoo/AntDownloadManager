@@ -4,17 +4,17 @@ static volatile LONG g_current_lang = (LONG)ANT_LANG_ZH_CN;
 
 static const wchar_t *const g_strings_zh[STR_COUNT] = {
     /* App / Window Titles */
-    [STR_APP_TITLE]                 = L"AntDownloadManager - 网络蚂蚁下载器",
-    [STR_APP_SHORT_NAME]            = L"网络蚂蚁",
+    [STR_APP_TITLE]                 = ANT_BRAND_TITLE_ZH,
+    [STR_APP_SHORT_NAME]            = ANT_BRAND_ZH,
     [STR_BASKET_WIN_TITLE]          = L"蚂蚁篮",
 
     /* Splash Screen */
-    [STR_SPLASH_STARTING]           = L"正在启动 AntDownloadManager...",
+    [STR_SPLASH_STARTING]           = L"正在启动 " ANT_BRAND_EN L"...",
     [STR_SPLASH_INIT_GFX]           = L"正在初始化矢量渲染引擎与界面主题...",
     [STR_SPLASH_INIT_CORE]          = L"正在加载多线程下载内核与断点存储...",
     [STR_SPLASH_RESTORE]            = L"正在恢复任务列表与启动剪贴板监控...",
     [STR_SPLASH_READY]              = L"准备就绪",
-    [STR_SPLASH_SUBTITLE]           = L"网络蚂蚁 · 高速多线程下载引擎",
+    [STR_SPLASH_SUBTITLE]           = ANT_BRAND_ZH L" · 高速多线程下载引擎",
     [STR_SPLASH_TAG_THREADS]        = L"16 线程加速",
     [STR_SPLASH_TAG_STEAL]          = L"动态分片窃取",
     [STR_SPLASH_TAG_CLIPBOARD]      = L"剪贴板智能捕获",
@@ -73,9 +73,9 @@ static const wchar_t *const g_strings_zh[STR_COUNT] = {
     [STR_MENU_CLIPBOARD_MONITOR]    = L"监控剪贴板自动捕获下载",
     [STR_MENU_SETTINGS_ACCEL]       = L"偏好设置...\tCtrl+,",
     [STR_MENU_SETTINGS]             = L"偏好设置...",
-    [STR_MENU_ABOUT]                = L"关于 AntDownloadManager...",
+    [STR_MENU_ABOUT]                = L"关于 " ANT_BRAND_EN L"...",
     [STR_MENU_EXIT]                 = L"退出程序",
-    [STR_MENU_EXIT_APP]             = L"退出网络蚂蚁",
+    [STR_MENU_EXIT_APP]             = L"退出 " ANT_BRAND_ZH,
     [STR_MENU_SHOW_MAIN]            = L"显示主窗口",
 
     /* Sidebar Categories */
@@ -108,12 +108,12 @@ static const wchar_t *const g_strings_zh[STR_COUNT] = {
     [STR_ERR_MAX_TASKS]             = L"无法创建更多任务（已达上限）。",
     [STR_CONFIRM_DEL_TITLE]         = L"确认删除",
     [STR_CONFIRM_DEL_MSG]           = L"确定删除任务「%ls」并同时删除本地磁盘文件吗？",
-    [STR_NOTIFY_DONE_TITLE]         = L"网络蚂蚁 - 下载完成",
+    [STR_NOTIFY_DONE_TITLE]         = ANT_BRAND_ZH L" - 下载完成",
     [STR_NOTIFY_DONE_MSG]           = L"%ls 已下载完成！",
-    [STR_NOTIFY_BG_TITLE]           = L"网络蚂蚁仍在后台下载",
+    [STR_NOTIFY_BG_TITLE]           = ANT_BRAND_ZH L" 仍在后台下载",
     [STR_NOTIFY_BG_MSG]             = L"程序已最小化到系统托盘，双击托盘图标或蚂蚁篮可恢复主窗口。",
-    [STR_ABOUT_TITLE]               = L"关于网络蚂蚁",
-    [STR_ABOUT_BODY]                = L"AntDownloadManager (仿网络蚂蚁多线程下载器) v1.3\n\n"
+    [STR_ABOUT_TITLE]               = L"关于 " ANT_BRAND_ZH,
+    [STR_ABOUT_BODY]                = ANT_BRAND_EN L" (" ANT_BRAND_ZH L" 多线程下载器) v" ANT_BRAND_VERSION L"\n\n"
                                       L"• 纯 C (C11) + 原生 Win32 API + GDI+ 抗锯齿矢量渲染\n"
                                       L"• 支持 1~16 线程 HTTP/HTTPS 断点续传与动态分片窃取\n"
                                       L"• 支持智能剪贴板监控，发现可下载文件自动弹出新建任务\n"
@@ -121,9 +121,9 @@ static const wchar_t *const g_strings_zh[STR_COUNT] = {
                                       L"• 支持中英文界面实时切换、启动画面、蚂蚁区块图与悬浮蚂蚁篮",
 
     /* Tray Icon */
-    [STR_TRAY_TIP_DEFAULT]          = L"AntDownloadManager - 网络蚂蚁",
-    [STR_TRAY_TIP_ACTIVE]           = L"网络蚂蚁 - 活动中: %d | 速度: %ls",
-    [STR_TRAY_TIP_IDLE]             = L"网络蚂蚁 - 空闲待命",
+    [STR_TRAY_TIP_DEFAULT]          = ANT_BRAND_TITLE_ZH,
+    [STR_TRAY_TIP_ACTIVE]           = ANT_BRAND_ZH L" - 活动中: %d | 速度: %ls",
+    [STR_TRAY_TIP_IDLE]             = ANT_BRAND_ZH L" - 空闲待命",
 
     /* Floating Drop Basket */
     [STR_BASKET_DROP_PROMPT]        = L"松开鼠标\n新建下载!",
@@ -183,8 +183,8 @@ static const wchar_t *const g_strings_zh[STR_COUNT] = {
     [STR_LP_BTN_CLEAR]              = L"清空日志",
 
     /* New Task Dialog */
-    [STR_NEW_TITLE]                 = L"新建下载任务 - 网络蚂蚁",
-    [STR_NEW_TITLE_CLIPBOARD]       = L"新建下载任务 (剪贴板检测) - 网络蚂蚁",
+    [STR_NEW_TITLE]                 = L"新建下载任务 - " ANT_BRAND_ZH,
+    [STR_NEW_TITLE_CLIPBOARD]       = L"新建下载任务 (剪贴板检测) - " ANT_BRAND_ZH,
     [STR_NEW_BROWSE_TITLE]          = L"选择文件保存目录",
     [STR_NEW_LBL_URL]               = L"下载链接:",
     [STR_NEW_LBL_DIR]               = L"保存目录:",
@@ -201,7 +201,7 @@ static const wchar_t *const g_strings_zh[STR_COUNT] = {
     [STR_NEW_ERR_INVALID_DIR]       = L"请选择有效的保存目录。",
 
     /* Settings Dialog */
-    [STR_SET_TITLE]                 = L"偏好设置 - 网络蚂蚁",
+    [STR_SET_TITLE]                 = L"偏好设置 - " ANT_BRAND_ZH,
     [STR_SET_BROWSE_TITLE]          = L"选择默认文件保存目录",
     [STR_SET_SEC_CLIPBOARD]         = L"剪贴板智能监控",
     [STR_SET_CHK_CLIP_ENABLE]       = L"监控剪贴板，发现可下载文件链接时自动弹出新建下载任务窗口",
@@ -295,12 +295,12 @@ static const wchar_t *const g_strings_zh[STR_COUNT] = {
 
 static const wchar_t *const g_strings_en[STR_COUNT] = {
     /* App / Window Titles */
-    [STR_APP_TITLE]                 = L"AntDownloadManager",
-    [STR_APP_SHORT_NAME]            = L"AntDownloadManager",
+    [STR_APP_TITLE]                 = ANT_BRAND_TITLE_EN,
+    [STR_APP_SHORT_NAME]            = ANT_BRAND_EN,
     [STR_BASKET_WIN_TITLE]          = L"Ant Basket",
 
     /* Splash Screen */
-    [STR_SPLASH_STARTING]           = L"Starting AntDownloadManager...",
+    [STR_SPLASH_STARTING]           = L"Starting " ANT_BRAND_EN L"...",
     [STR_SPLASH_INIT_GFX]           = L"Initializing vector rendering engine & theme...",
     [STR_SPLASH_INIT_CORE]          = L"Loading multi-threaded download engine & storage...",
     [STR_SPLASH_RESTORE]            = L"Restoring task list & clipboard monitor...",
@@ -364,9 +364,9 @@ static const wchar_t *const g_strings_en[STR_COUNT] = {
     [STR_MENU_CLIPBOARD_MONITOR]    = L"Auto-Capture Download Links from Clipboard",
     [STR_MENU_SETTINGS_ACCEL]       = L"Preferences...\tCtrl+,",
     [STR_MENU_SETTINGS]             = L"Preferences...",
-    [STR_MENU_ABOUT]                = L"About AntDownloadManager...",
+    [STR_MENU_ABOUT]                = L"About " ANT_BRAND_EN L"...",
     [STR_MENU_EXIT]                 = L"Exit",
-    [STR_MENU_EXIT_APP]             = L"Exit AntDownloadManager",
+    [STR_MENU_EXIT_APP]             = L"Exit " ANT_BRAND_EN,
     [STR_MENU_SHOW_MAIN]            = L"Show Main Window",
 
     /* Sidebar Categories */
@@ -399,12 +399,12 @@ static const wchar_t *const g_strings_en[STR_COUNT] = {
     [STR_ERR_MAX_TASKS]             = L"Cannot create more tasks (limit reached).",
     [STR_CONFIRM_DEL_TITLE]         = L"Confirm Delete",
     [STR_CONFIRM_DEL_MSG]           = L"Delete task \"%ls\" and permanently remove its local files?",
-    [STR_NOTIFY_DONE_TITLE]         = L"AntDownloadManager - Completed",
+    [STR_NOTIFY_DONE_TITLE]         = ANT_BRAND_EN L" - Completed",
     [STR_NOTIFY_DONE_MSG]           = L"%ls has finished downloading!",
     [STR_NOTIFY_BG_TITLE]           = L"Downloading in Background",
     [STR_NOTIFY_BG_MSG]             = L"Minimized to system tray. Double-click the tray icon or Ant Basket to restore.",
-    [STR_ABOUT_TITLE]               = L"About AntDownloadManager",
-    [STR_ABOUT_BODY]                = L"AntDownloadManager (NetAnts-Inspired Multi-Threaded Downloader) v1.3\n\n"
+    [STR_ABOUT_TITLE]               = L"About " ANT_BRAND_EN,
+    [STR_ABOUT_BODY]                = ANT_BRAND_EN L" (NetAnts-Inspired Multi-Threaded Downloader) v" ANT_BRAND_VERSION L"\n\n"
                                       L"• Pure C (C11) + Native Win32 API + GDI+ Anti-Aliased Vector UI\n"
                                       L"• 1–16 Thread HTTP/HTTPS Resumable Downloads & Dynamic Work Stealing\n"
                                       L"• Smart Clipboard Monitor for automatic download link capture\n"
@@ -412,9 +412,9 @@ static const wchar_t *const g_strings_en[STR_COUNT] = {
                                       L"• Live Chinese / English UI, Splash Screen, Block Map & Floating Basket",
 
     /* Tray Icon */
-    [STR_TRAY_TIP_DEFAULT]          = L"AntDownloadManager",
-    [STR_TRAY_TIP_ACTIVE]           = L"AntDownloadManager - Active: %d | Speed: %ls",
-    [STR_TRAY_TIP_IDLE]             = L"AntDownloadManager - Idle",
+    [STR_TRAY_TIP_DEFAULT]          = ANT_BRAND_EN,
+    [STR_TRAY_TIP_ACTIVE]           = ANT_BRAND_EN L" - Active: %d | Speed: %ls",
+    [STR_TRAY_TIP_IDLE]             = ANT_BRAND_EN L" - Idle",
 
     /* Floating Drop Basket */
     [STR_BASKET_DROP_PROMPT]        = L"Drop URL\nto Download!",
@@ -474,8 +474,8 @@ static const wchar_t *const g_strings_en[STR_COUNT] = {
     [STR_LP_BTN_CLEAR]              = L"Clear Logs",
 
     /* New Task Dialog */
-    [STR_NEW_TITLE]                 = L"New Download Task - AntDownloadManager",
-    [STR_NEW_TITLE_CLIPBOARD]       = L"New Download Task (Clipboard) - AntDownloadManager",
+    [STR_NEW_TITLE]                 = L"New Download Task - " ANT_BRAND_EN,
+    [STR_NEW_TITLE_CLIPBOARD]       = L"New Download Task (Clipboard) - " ANT_BRAND_EN,
     [STR_NEW_BROWSE_TITLE]          = L"Select Download Folder",
     [STR_NEW_LBL_URL]               = L"Download URL:",
     [STR_NEW_LBL_DIR]               = L"Save Folder:",
@@ -492,7 +492,7 @@ static const wchar_t *const g_strings_en[STR_COUNT] = {
     [STR_NEW_ERR_INVALID_DIR]       = L"Please select a valid save folder.",
 
     /* Settings Dialog */
-    [STR_SET_TITLE]                 = L"Preferences - AntDownloadManager",
+    [STR_SET_TITLE]                 = L"Preferences - " ANT_BRAND_EN,
     [STR_SET_BROWSE_TITLE]          = L"Select Default Download Folder",
     [STR_SET_SEC_CLIPBOARD]         = L"Smart Clipboard Monitor",
     [STR_SET_CHK_CLIP_ENABLE]       = L"Monitor clipboard and auto-prompt when a downloadable link is copied",

@@ -35,8 +35,8 @@
 | :--- | :--- | :--- | :--- |
 | `<file>.antpart` | 目标保存目录 | 预分配 `total_size` | 下载中临时文件；全部 `SEG_DONE` 后 `MoveFileExW` 重命名为最终文件 |
 | `<file>.antmeta` | 目标保存目录 | `ANT_META_MAGIC ('ANTM')` + **CRC32** + 写 `.tmp` + `FlushFileBuffers` + `MoveFileExW(..., WRITE_THROUGH)` | 每 2 秒及分片完成/窃取/暂停时保存；加载时将非 `SEG_DONE` 分片重置为 `SEG_PENDING` |
-| `tasks.dat` | `%LOCALAPPDATA%\AntDownloadManager\` | `ANT_DB_MAGIC ('ANDB')` + `.tmp` 原子替换 | 活动任务保存为 `TASK_PAUSED`，启动加载时自动匹配 `.antmeta` 恢复精确分片偏移 |
-| `settings.ini` | `%LOCALAPPDATA%\AntDownloadManager\` | Win32 INI (`Get/WritePrivateProfile*`) | `[General]` (`SaveDir`, `Threads`)、`[UI]` (`ThemeMode`, `BasketVisible`, `BasketTopmost`, `ShowSplash`)、`[Clipboard]` (`Enabled`, `Extensions`) |
+| `tasks.dat` | `%LOCALAPPDATA%\AntGet\` | `ANT_DB_MAGIC ('ANDB')` + `.tmp` 原子替换 | 活动任务保存为 `TASK_PAUSED`，启动加载时自动匹配 `.antmeta` 恢复精确分片偏移 |
+| `settings.ini` | `%LOCALAPPDATA%\AntGet\` | Win32 INI (`Get/WritePrivateProfile*`) | `[General]` (`SaveDir`, `Threads`)、`[UI]` (`ThemeMode`, `BasketVisible`, `BasketTopmost`, `ShowSplash`)、`[Clipboard]` (`Enabled`, `Extensions`) |
 
 > 注意：`[Clipboard] Extensions` 使用哨兵值 `"__ANT_DEFAULT__"` 区分「从未配置过（使用 `ANT_DEFAULT_MONITOR_EXTS`）」与「用户刻意清空（监控所有非网页直链）」。
 

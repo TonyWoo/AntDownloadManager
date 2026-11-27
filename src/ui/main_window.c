@@ -689,7 +689,7 @@ static void handle_clipboard_check(HWND hwnd, MainWinState *st) {
     wchar_t url[ANT_MAX_URL];
     if (!read_clipboard_url_text(hwnd, url, ANT_MAX_URL)) return;
 
-    /* Ignore URLs copied from inside AntDownloadManager itself */
+    /* Ignore URLs copied from inside this application itself */
     if (st->ignore_clip_url[0] && wcscmp(url, st->ignore_clip_url) == 0) {
         st->ignore_clip_url[0] = L'\0';
         return;

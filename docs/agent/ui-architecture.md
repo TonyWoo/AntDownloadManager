@@ -5,7 +5,7 @@
 ## 1. 启动编排与窗口类清单
 
 `src/main.c` 的精确启动时序（修改时切勿破坏）：
-1. 单实例互斥锁 `Local\AntDownloadManager_SingleInstance_Mutex`（重复启动向已有窗口发送 `WM_APP_SHOW_MAIN`）。
+1. 单实例互斥锁 `ANT_BRAND_MUTEX` (`Local\AntGet_SingleInstance_Mutex`，重复启动向已有窗口发送 `WM_APP_SHOW_MAIN`)。
 2. `OleInitialize(NULL)`（悬浮蚂蚁篮 OLE 拖放及 `CreateStreamOnHGlobal` 依赖）→ `InitCommonControlsEx` → `ant_app_init`（加载设置、DPI 图标、字体、GDI+、主题、引擎）。
 3. 若 `g_app.show_splash` 为真：`ant_splash_create`（淡入）→ 注册各自定义窗口类 → 创建主窗口 `ant_main_window_create`（此时主窗口与悬浮蚂蚁篮均保持隐藏）→ 平滑推进启动进度至 100% → `ant_splash_close`（淡出）。
 4. 显示主窗口 (`ShowWindow`)，随后若 `g_app.basket_visible` 为真则 `SW_SHOWNOACTIVATE` 显示悬浮蚂蚁篮。
@@ -13,8 +13,8 @@
 
 | 窗口类常量 / 名称 | 源文件 | 说明 |
 | :--- | :--- | :--- |
-| `ANT_MAIN_WND_CLASS` (`AntDownloadManagerMainWnd`) | `main_window.c` | 主框架：无传统白色菜单栏，顶部自绘工具栏 + 左侧栏 + 分割条 + 下划线 Tab + 底部状态栏 |
-| `ANT_SPLASH_CLASS` (`AntDownloadManagerSplashWnd`) | `splash_wnd.c` | 分层圆角启动窗口 (`WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST`) |
+| `ANT_MAIN_WND_CLASS` (`AntGetMainWnd`) | `main_window.c` | 主框架：无传统白色菜单栏，顶部自绘工具栏 + 左侧栏 + 分割条 + 下划线 Tab + 底部状态栏 |
+| `ANT_SPLASH_CLASS` (`AntGetSplashWnd`) | `splash_wnd.c` | 分层圆角启动窗口 (`WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST`) |
 | `ANT_SIDEBAR_CLASS` (`AntSidebarCtrl`) | `sidebar_ctrl.c` | 左侧分类导航与矢量图标 + 胶囊计数角标 |
 | `ANT_TASK_LIST_CLASS` (`AntTaskListCtrl`) | `task_list.c` | 自绘任务列表（状态图标、圆角进度条、深浅主题表头） |
 | `ANT_BLOCK_MAP_CLASS` (`AntBlockMapCtrl`) | `block_map_ctrl.c` | 蚂蚁区块图矩阵与字节偏移悬停提示 |

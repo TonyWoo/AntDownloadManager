@@ -1,4 +1,4 @@
-# AntDownloadManager Logo Variants Archive
+# AntGet Logo Variants Archive
 
 本目录保存所有 512×512 RGBA 透明主图版本，便于随时切换应用图标与启动画面 Logo。
 

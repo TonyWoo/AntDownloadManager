@@ -1,5 +1,6 @@
 #include <windows.h>
 #include "resource.h"
+#include "app_brand.h"
 
 IDI_APP_ICON ICON "ant.ico"
 IDB_APP_LOGO RCDATA "logo.png"
@@ -7,8 +8,8 @@ IDB_APP_LOGO RCDATA "logo.png"
 1 RT_MANIFEST "app.manifest"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,0,0,0
- PRODUCTVERSION 1,0,0,0
+ FILEVERSION ANT_BRAND_VERSION_NUM
+ PRODUCTVERSION ANT_BRAND_VERSION_NUM
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS VOS_NT_WINDOWS32
@@ -19,13 +20,13 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "AntDownloadManager"
-            VALUE "FileDescription", "AntDownloadManager - Classic Multi-threaded Downloader"
-            VALUE "FileVersion", "1.0.0.0"
-            VALUE "InternalName", "AntDownloadManager"
-            VALUE "OriginalFilename", "AntDownloadManager.exe"
-            VALUE "ProductName", "AntDownloadManager"
-            VALUE "ProductVersion", "1.0.0.0"
+            VALUE "CompanyName", ANT_BRAND_EN_A
+            VALUE "FileDescription", ANT_BRAND_DESC_A
+            VALUE "FileVersion", ANT_BRAND_VERSION_FULL_A
+            VALUE "InternalName", ANT_BRAND_EN_A
+            VALUE "OriginalFilename", ANT_BRAND_EXE_A
+            VALUE "ProductName", ANT_BRAND_EN_A
+            VALUE "ProductVersion", ANT_BRAND_VERSION_FULL_A
         END
     END
     BLOCK "VarFileInfo"

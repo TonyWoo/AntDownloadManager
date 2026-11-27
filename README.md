@@ -1,4 +1,4 @@
-# AntDownloadManager（仿网络蚂蚁多线程断点续传下载器）
+# AntGet（网络蚂蚁 · 多线程断点续传下载器）
 
 使用 **纯 C（C11）+ 原生 Win32 API + WinHTTP** 开发的轻量级 Windows 多线程断点续传下载管理器，致敬经典「网络蚂蚁（NetAnts）」原生浅色界面风格，零第三方依赖。
 
@@ -27,7 +27,7 @@
 ```bat
 build.bat
 ```
-产物位于 `build\AntDownloadManager.exe` 与 `build\test_core.exe`。
+产物位于 `build\AntGet.exe` 与 `build\test_core.exe`。
 
 ### 方式 2：Makefile（MSYS2 / MinGW-w64）
 ```bash

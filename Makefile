@@ -1,6 +1,7 @@
 # Makefile for MinGW-w64 GCC (MSYS2 / standalone MinGW-w64)
-CC      ?= gcc
-WINDRES ?= windres
+APP_NAME := AntGet
+CC       ?= gcc
+WINDRES  ?= windres
 
 CFLAGS  := -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter \
            -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0601 \
@@ -43,7 +44,7 @@ SRCS := $(CORE_SRCS) $(UI_SRCS)
 OBJS := $(patsubst %.c,build/%.o,$(SRCS))
 RES_OBJ := build/res/app.o
 
-TARGET := build/AntDownloadManager.exe
+TARGET := build/$(APP_NAME).exe
 TEST_BIN := build/test_core.exe
 
 .PHONY: all clean test
@@ -58,7 +59,7 @@ build/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(RES_OBJ): res/app.rc res/resource.h res/app.manifest res/ant.ico res/logo.png
+$(RES_OBJ): res/app.rc res/resource.h res/app_brand.h res/app.manifest res/ant.ico res/logo.png
 	@mkdir -p $(dir $@)
 	$(WINDRES) -Ires -O coff res/app.rc -o $@
 

@@ -14,7 +14,7 @@
 #include <ole2.h>
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR lpCmdLine, int nCmdShow) {
-    HANDLE hMutex = CreateMutexW(NULL, TRUE, L"Local\\AntDownloadManager_SingleInstance_Mutex");
+    HANDLE hMutex = CreateMutexW(NULL, TRUE, ANT_BRAND_MUTEX);
     if (hMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
         HWND hExisting = FindWindowW(ANT_MAIN_WND_CLASS, NULL);
         if (hExisting) {

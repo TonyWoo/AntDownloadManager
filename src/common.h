@@ -25,10 +25,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+#include "app_brand.h"
 
 /* Core Limits & Tuning */
-#define ANT_APP_NAME            L"AntDownloadManager - 网络蚂蚁下载器"
-#define ANT_USER_AGENT          L"AntDownloadManager/1.0 (Windows NT; Win32)"
+#define ANT_APP_NAME            ANT_BRAND_TITLE_ZH
+#define ANT_USER_AGENT          ANT_BRAND_USER_AGENT
 
 #define ANT_MAX_THREADS         16
 #define ANT_DEFAULT_THREADS     8
