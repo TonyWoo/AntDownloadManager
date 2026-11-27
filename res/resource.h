@@ -28,6 +28,8 @@
 #define IDM_VIEW_MENU_POPUP     1207
 #define IDM_VIEW_LANG_ZH        1208
 #define IDM_VIEW_LANG_EN        1209
+#define IDM_VIEW_LANG_ZH        1208
+#define IDM_VIEW_LANG_EN        1209
 
 #define IDM_TOOLS_SETTINGS          1251
 #define IDM_TOOLS_CLIPBOARD_MONITOR 1252
@@ -71,5 +73,6 @@
 #define IDC_SET_BASKET_SHOW     2307
 #define IDC_SET_BASKET_TOP      2308
 #define IDC_SET_SHOW_SPLASH     2309
+#define IDC_SET_LANGUAGE        2310
 
 #endif /* ANT_RESOURCE_H */

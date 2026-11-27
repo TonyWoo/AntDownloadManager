@@ -3,6 +3,7 @@
 #include "ui/gfx.h"
 #include "app.h"
 #include "util/url_parser.h"
+#include "util/i18n.h"
 
 #define TV_HEADER_H 32
 #define TV_ROW_H    34
@@ -55,7 +56,7 @@ static void paint_thread_view(HWND hwnd, ThreadViewState *st) {
     int col_ant_w   = 90;
     int col_range_w = 156;
     int col_speed_w = 90;
-    int col_moved_w = 84;
+    int col_moved_w = 92;
     int col_stat_w  = 146;
     int col_prog_w  = w - (col_ant_w + col_range_w + col_speed_w + col_moved_w + col_stat_w + pad_r + 6);
     if (col_prog_w < 120) col_prog_w = 120;
@@ -76,7 +77,7 @@ static void paint_thread_view(HWND hwnd, ThreadViewState *st) {
         HGDIOBJ of = SelectObject(memDC, g_app.hFontUI);
         SetTextColor(memDC, c->text_muted);
         RECT mr = { 0, TV_HEADER_H, w, h };
-        DrawTextW(memDC, L"选择下载任务后，这里将实时展示每一个蚂蚁线程的独立进度、区间与速度。", -1,
+        DrawTextW(memDC, ant_tr(STR_TV_EMPTY), -1,
                   &mr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         SelectObject(memDC, of);
     } else {
@@ -116,7 +117,7 @@ static void paint_thread_view(HWND hwnd, ThreadViewState *st) {
             SetTextColor(memDC, c->text_secondary);
             wchar_t rng_txt[64];
             if (ts->seg_end == UINT64_MAX) {
-                ant_wstrcpy(rng_txt, 64, L"0 B - 未知");
+                ant_wstrcpy(rng_txt, 64, ant_tr(STR_TV_RANGE_UNKNOWN));
             } else if (ts->seg_end >= ts->seg_start && (ts->seg_end > 0 || ts->seg_current > 0)) {
                 wchar_t b1[28], b2[28];
                 ant_format_bytes(ts->seg_start, b1, 28);
@@ -186,7 +187,7 @@ static void paint_thread_view(HWND hwnd, ThreadViewState *st) {
             if (dark) {
                 if (ts->state == THR_DONE) { pill_bg = RGB(20, 83, 45); pill_fg = RGB(134, 239, 172); }
                 else if (ts->state == THR_DOWNLOADING) {
-                    if (wcsstr(ts->status_text, L"窃取") != NULL) { pill_bg = RGB(88, 28, 135); pill_fg = RGB(233, 213, 255); }
+                    if (wcsstr(ts->status_text, L"窃取") != NULL || wcsstr(ts->status_text, L"Steal") != NULL) { pill_bg = RGB(88, 28, 135); pill_fg = RGB(233, 213, 255); }
                     else { pill_bg = RGB(12, 74, 110); pill_fg = RGB(125, 211, 252); }
                 } else if (ts->state == THR_RETRY_WAIT) { pill_bg = RGB(113, 63, 18); pill_fg = RGB(253, 224, 71); }
                 else if (ts->state == THR_ERROR) { pill_bg = RGB(127, 29, 29); pill_fg = RGB(252, 165, 165); }
@@ -245,13 +246,13 @@ static void paint_thread_view(HWND hwnd, ThreadViewState *st) {
     RECT h3 = { x3 + 4,  0, x4 - 6, TV_HEADER_H };
     RECT h4 = { x4 + 4,  0, x5 - 6, TV_HEADER_H };
     RECT h5 = { x5 + 10, 0, w - pad_r - 6, TV_HEADER_H };
-    DrawTextW(memDC, L"线程",       -1, &h0, DT_LEFT   | DT_VCENTER | DT_SINGLELINE);
-    DrawTextW(memDC, L"负责区间",   -1, &h1, DT_LEFT   | DT_VCENTER | DT_SINGLELINE);
-    DrawTextW(memDC, L"单线程进度", -1, &h2, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    DrawTextW(memDC, L"线程速度",   -1, &h3, DT_RIGHT  | DT_VCENTER | DT_SINGLELINE);
-    DrawTextW(memDC, L"累计搬运",   -1, &h4, DT_RIGHT  | DT_VCENTER | DT_SINGLELINE);
-    DrawTextW(memDC, L"当前状态",   -1, &h5, dark ? (DT_CENTER | DT_VCENTER | DT_SINGLELINE)
-                                                  : (DT_LEFT | DT_VCENTER | DT_SINGLELINE));
+    DrawTextW(memDC, ant_tr(STR_TV_COL_THREAD),      -1, &h0, DT_LEFT   | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(memDC, ant_tr(STR_TV_COL_RANGE),       -1, &h1, DT_LEFT   | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(memDC, ant_tr(STR_TV_COL_PROGRESS),    -1, &h2, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(memDC, ant_tr(STR_TV_COL_SPEED),       -1, &h3, DT_RIGHT  | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(memDC, ant_tr(STR_TV_COL_TRANSFERRED), -1, &h4, DT_RIGHT  | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(memDC, ant_tr(STR_TV_COL_STATUS),      -1, &h5, dark ? (DT_CENTER | DT_VCENTER | DT_SINGLELINE)
+                                                                   : (DT_LEFT | DT_VCENTER | DT_SINGLELINE));
     SelectObject(memDC, of);
 
     ant_gfx_round_rect_alpha(memDC, rc, dark ? 7.0f : 3.0f, 0, ant_argb(255, c->border), 1.0f);

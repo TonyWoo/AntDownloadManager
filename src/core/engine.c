@@ -2,6 +2,7 @@
 #include "core/http_client.h"
 #include "core/storage.h"
 #include "util/url_parser.h"
+#include "util/i18n.h"
 
 bool ant_engine_init(void) {
     return ant_http_global_init();
@@ -146,9 +147,9 @@ static unsigned __stdcall worker_thread_proc(void *param) {
         DWORD err = GetLastError();
         EnterCriticalSection(&task->lock);
         task->threads[tid].state = THR_ERROR;
-        swprintf(task->threads[tid].status_text, 96, L"打开临时文件失败 (%lu)", err);
+        swprintf(task->threads[tid].status_text, 96, ant_tr(STR_ENG_ERR_OPEN_TEMP), err);
         LeaveCriticalSection(&task->lock);
-        ant_log_add(&task->log, tid, ANT_LOG_ERR, L"打开 .antpart 失败 (错误码 %lu)", err);
+        ant_log_add(&task->log, tid, ANT_LOG_ERR, ant_tr(STR_ENG_LOG_OPEN_PART_FAIL), err);
         return 1;
     }
 
@@ -164,9 +165,9 @@ static unsigned __stdcall worker_thread_proc(void *param) {
             task->threads[tid].retry_count = 0;
             task->threads[tid].state = THR_CONNECTING;
             if (stolen) {
-                swprintf(task->threads[tid].status_text, 96, L"窃取分片 #%u", task->segments[seg_idx].id);
+                swprintf(task->threads[tid].status_text, 96, ant_tr(STR_ENG_THR_STEAL_SEG), task->segments[seg_idx].id);
             } else {
-                swprintf(task->threads[tid].status_text, 96, L"连接分片 #%u", task->segments[seg_idx].id);
+                swprintf(task->threads[tid].status_text, 96, ant_tr(STR_ENG_THR_CONNECT_SEG), task->segments[seg_idx].id);
             }
         }
         LeaveCriticalSection(&task->lock);
@@ -175,15 +176,15 @@ static unsigned __stdcall worker_thread_proc(void *param) {
             EnterCriticalSection(&task->lock);
             task->threads[tid].active_seg_idx = -1;
             task->threads[tid].state = THR_DONE;
-            ant_wstrcpy(task->threads[tid].status_text, 96, L"全部任务已完成");
+            ant_wstrcpy(task->threads[tid].status_text, 96, ant_tr(STR_ENG_THR_ALL_DONE));
             LeaveCriticalSection(&task->lock);
-            ant_log_add(&task->log, tid, ANT_LOG_OK, L"无更多待下载分片，线程退出");
+            ant_log_add(&task->log, tid, ANT_LOG_OK, L"%ls", ant_tr(STR_ENG_LOG_NO_MORE_SEGS));
             break;
         }
 
         if (stolen) {
             ant_log_add(&task->log, tid, ANT_LOG_INFO,
-                        L"动态窃取新分片 #%u (%llu - %llu)",
+                        ant_tr(STR_ENG_LOG_STOLEN_SEG),
                         task->segments[seg_idx].id,
                         (unsigned long long)task->segments[seg_idx].start_offset,
                         (unsigned long long)task->segments[seg_idx].end_offset);
@@ -206,14 +207,14 @@ static unsigned __stdcall worker_thread_proc(void *param) {
                 task->threads[tid].seg_end = task->segments[seg_idx].end_offset;
                 task->threads[tid].segments_completed++;
                 LeaveCriticalSection(&task->lock);
-                ant_log_add(&task->log, tid, ANT_LOG_OK, L"分片 #%u 下载完成", task->segments[seg_idx].id);
+                ant_log_add(&task->log, tid, ANT_LOG_OK, ant_tr(STR_ENG_LOG_SEG_DONE), task->segments[seg_idx].id);
                 ant_storage_save_meta(task);
                 seg_finished = true;
             } else if (r == SEG_DL_CANCELLED) {
                 EnterCriticalSection(&task->lock);
                 task->segments[seg_idx].state = SEG_PENDING;
                 task->threads[tid].state = THR_PAUSED;
-                ant_wstrcpy(task->threads[tid].status_text, 96, L"已暂停");
+                ant_wstrcpy(task->threads[tid].status_text, 96, ant_tr(STR_THR_ST_PAUSED));
                 LeaveCriticalSection(&task->lock);
                 break;
             } else if (r == SEG_DL_RETRYABLE && retry < ANT_MAX_RETRIES) {
@@ -223,20 +224,20 @@ static unsigned __stdcall worker_thread_proc(void *param) {
                 EnterCriticalSection(&task->lock);
                 task->threads[tid].retry_count = retry;
                 task->threads[tid].state = THR_RETRY_WAIT;
-                swprintf(task->threads[tid].status_text, 96, L"重试 %d/%d (%ds)", retry, ANT_MAX_RETRIES, wait_sec);
+                swprintf(task->threads[tid].status_text, 96, ant_tr(STR_ENG_THR_RETRY_FMT), retry, ANT_MAX_RETRIES, wait_sec);
                 LeaveCriticalSection(&task->lock);
-                ant_log_add(&task->log, tid, ANT_LOG_WARN, L"%ls，%d 秒后第 %d 次重试", err_msg, wait_sec, retry);
+                ant_log_add(&task->log, tid, ANT_LOG_WARN, ant_tr(STR_ENG_LOG_RETRY_FMT), err_msg, wait_sec, retry);
                 cancelable_sleep_ms(task, wait_sec * 1000);
             } else {
                 EnterCriticalSection(&task->lock);
                 task->segments[seg_idx].state = SEG_ERROR;
                 task->threads[tid].state = THR_ERROR;
-                swprintf(task->threads[tid].status_text, 96, L"错误: %ls", err_msg);
+                swprintf(task->threads[tid].status_text, 96, ant_tr(STR_ENG_THR_ERROR_FMT), err_msg);
                 if (task->error_msg[0] == L'\0') {
                     ant_wstrcpy(task->error_msg, 256, err_msg);
                 }
                 LeaveCriticalSection(&task->lock);
-                ant_log_add(&task->log, tid, ANT_LOG_ERR, L"分片 #%u 失败: %ls", task->segments[seg_idx].id, err_msg);
+                ant_log_add(&task->log, tid, ANT_LOG_ERR, ant_tr(STR_ENG_LOG_SEG_FAIL), task->segments[seg_idx].id, err_msg);
                 fatal_abort = true;
                 break;
             }
@@ -283,8 +284,8 @@ static unsigned __stdcall coordinator_thread_proc(void *param) {
                 task->status = TASK_PAUSED;
             } else {
                 task->status = TASK_ERROR;
-                ant_wstrcpy(task->error_msg, 256, pr.error_text[0] ? pr.error_text : L"连接探测失败");
-                ant_log_add(&task->log, -1, ANT_LOG_ERR, L"探测失败: %ls", task->error_msg);
+                ant_wstrcpy(task->error_msg, 256, pr.error_text[0] ? pr.error_text : ant_tr(STR_ENG_ERR_PROBE_FAIL));
+                ant_log_add(&task->log, -1, ANT_LOG_ERR, ant_tr(STR_ENG_LOG_PROBE_FAIL), task->error_msg);
             }
             LeaveCriticalSection(&task->lock);
             post_task_event(task, task->status == TASK_ERROR ? ANT_EVT_ERROR : ANT_EVT_STATE_CHANGED);
@@ -315,12 +316,12 @@ static unsigned __stdcall coordinator_thread_proc(void *param) {
         if (task->total_size > 0) {
             ant_format_bytes(task->total_size, sz_str, 64);
         } else {
-            ant_wstrcpy(sz_str, 64, L"未知大小");
+            ant_wstrcpy(sz_str, 64, ant_tr(STR_ENG_UNKNOWN_SIZE));
         }
         ant_log_add(&task->log, -1, ANT_LOG_OK,
-                    L"探测成功: %ls (%ls), %ls, 启动 %d 个初始分片",
+                    ant_tr(STR_ENG_LOG_PROBE_OK),
                     task->filename, sz_str,
-                    task->supports_range ? L"支持断点续传" : L"不支持断点续传(降级单线程)",
+                    task->supports_range ? ant_tr(STR_SB_RANGE_SUPPORTED) : ant_tr(STR_ENG_RANGE_NO_FALLBACK),
                     task->segment_count);
 
         post_task_event(task, ANT_EVT_FILENAME_READY);
@@ -337,7 +338,7 @@ static unsigned __stdcall coordinator_thread_proc(void *param) {
         }
         ant_storage_save_meta(task);
     } else {
-        ant_log_add(&task->log, -1, ANT_LOG_INFO, L"断点续传模式启动 (%d 个分片)", task->segment_count);
+        ant_log_add(&task->log, -1, ANT_LOG_INFO, ant_tr(STR_ENG_LOG_RESUME_START), task->segment_count);
     }
 
     if (InterlockedCompareExchange(&task->cancel_flag, 0, 0) != 0) {
@@ -370,10 +371,10 @@ static unsigned __stdcall coordinator_thread_proc(void *param) {
         ant_speed_meter_reset(&task->threads[i].speed);
         if (i < num_workers) {
             task->threads[i].state = THR_CONNECTING;
-            ant_wstrcpy(task->threads[i].status_text, 96, L"启动中...");
+            ant_wstrcpy(task->threads[i].status_text, 96, ant_tr(STR_ENG_THR_STARTING));
         } else {
             task->threads[i].state = THR_IDLE;
-            ant_wstrcpy(task->threads[i].status_text, 96, L"未启用");
+            ant_wstrcpy(task->threads[i].status_text, 96, ant_tr(STR_ENG_THR_DISABLED));
         }
     }
     LeaveCriticalSection(&task->lock);
@@ -449,10 +450,10 @@ static unsigned __stdcall coordinator_thread_proc(void *param) {
             task->status = TASK_COMPLETED;
             for (int i = 0; i < num_workers; i++) {
                 task->threads[i].state = THR_DONE;
-                ant_wstrcpy(task->threads[i].status_text, 96, L"已完成");
+                ant_wstrcpy(task->threads[i].status_text, 96, ant_tr(STR_THR_ST_DONE));
             }
             LeaveCriticalSection(&task->lock);
-            ant_log_add(&task->log, -1, ANT_LOG_OK, L"下载完成！文件已保存至: %ls", task->full_path);
+            ant_log_add(&task->log, -1, ANT_LOG_OK, ant_tr(STR_ENG_LOG_COMPLETED), task->full_path);
             post_task_event(task, ANT_EVT_COMPLETED);
         } else {
             EnterCriticalSection(&task->lock);
@@ -467,14 +468,14 @@ static unsigned __stdcall coordinator_thread_proc(void *param) {
         EnterCriticalSection(&task->lock);
         task->status = TASK_PAUSED;
         LeaveCriticalSection(&task->lock);
-        ant_log_add(&task->log, -1, ANT_LOG_INFO, L"任务已暂停，断点进度已保存");
+        ant_log_add(&task->log, -1, ANT_LOG_INFO, L"%ls", ant_tr(STR_ENG_LOG_PAUSED_SAVED));
         post_task_event(task, ANT_EVT_STATE_CHANGED);
     } else if (has_error) {
         ant_storage_save_meta(task);
         EnterCriticalSection(&task->lock);
         task->status = TASK_ERROR;
         if (task->error_msg[0] == L'\0') {
-            ant_wstrcpy(task->error_msg, 256, L"部分分片下载失败");
+            ant_wstrcpy(task->error_msg, 256, ant_tr(STR_ENG_ERR_PARTIAL_FAIL));
         }
         LeaveCriticalSection(&task->lock);
         post_task_event(task, ANT_EVT_ERROR);
@@ -511,7 +512,7 @@ bool ant_engine_start_task(AntTask *task) {
     uintptr_t h = _beginthreadex(NULL, 0, coordinator_thread_proc, task, 0, NULL);
     if (h == 0) {
         task->status = TASK_ERROR;
-        ant_wstrcpy(task->error_msg, 256, L"创建调度线程失败");
+        ant_wstrcpy(task->error_msg, 256, ant_tr(STR_ENG_ERR_SPAWN_CTRL));
         LeaveCriticalSection(&task->lock);
         return false;
     }

@@ -4,6 +4,7 @@
 #include "ui/theme.h"
 #include "ui/gfx.h"
 #include "util/url_parser.h"
+#include "util/i18n.h"
 #include "resource.h"
 
 AntApp g_app;
@@ -34,6 +35,15 @@ void ant_app_load_settings(void) {
     g_app.basket_topmost = GetPrivateProfileIntW(L"UI", L"BasketTopmost", 1, ini) != 0;
     g_app.show_splash = GetPrivateProfileIntW(L"UI", L"ShowSplash", 1, ini) != 0;
 
+    wchar_t lang_buf[32];
+    GetPrivateProfileStringW(L"UI", L"Language", L"__ANT_AUTO__", lang_buf, 32, ini);
+    AntLang parsed_lang = ANT_LANG_ZH_CN;
+    if (wcscmp(lang_buf, L"__ANT_AUTO__") != 0 && ant_i18n_parse_code(lang_buf, &parsed_lang)) {
+        ant_i18n_set_lang(parsed_lang);
+    } else {
+        ant_i18n_init();
+    }
+
     g_app.clipboard_monitor = GetPrivateProfileIntW(L"Clipboard", L"Enabled", 1, ini) != 0;
     /* Sentinel detects whether key was ever stored (allowing intentional empty list) */
     wchar_t buf[512];
@@ -57,6 +67,7 @@ void ant_app_save_settings(void) {
     WritePrivateProfileStringW(L"UI", L"BasketVisible", g_app.basket_visible ? L"1" : L"0", ini);
     WritePrivateProfileStringW(L"UI", L"BasketTopmost", g_app.basket_topmost ? L"1" : L"0", ini);
     WritePrivateProfileStringW(L"UI", L"ShowSplash", g_app.show_splash ? L"1" : L"0", ini);
+    WritePrivateProfileStringW(L"UI", L"Language", ant_i18n_lang_code(ant_i18n_get_lang()), ini);
 
     WritePrivateProfileStringW(L"Clipboard", L"Enabled", g_app.clipboard_monitor ? L"1" : L"0", ini);
     WritePrivateProfileStringW(L"Clipboard", L"Extensions", g_app.clipboard_exts, ini);

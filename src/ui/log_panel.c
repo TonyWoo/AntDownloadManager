@@ -3,6 +3,7 @@
 #include "ui/gfx.h"
 #include "app.h"
 #include "resource.h"
+#include "util/i18n.h"
 
 #define LP_BAR_H 34
 #define LP_ROW_H 24
@@ -81,7 +82,7 @@ static void paint_log_panel(HWND hwnd, LogPanelState *st) {
     if (st->entry_count == 0) {
         SetTextColor(memDC, c->text_muted);
         RECT er = { 0, LP_BAR_H, w, h };
-        DrawTextW(memDC, L"暂无日志记录。", -1, &er, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        DrawTextW(memDC, ant_tr(STR_LP_EMPTY), -1, &er, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     } else {
         for (int i = 0; i < st->entry_count; i++) {
             int y = LP_BAR_H + 2 + i * LP_ROW_H - st->scroll_y;
@@ -97,7 +98,7 @@ static void paint_log_panel(HWND hwnd, LogPanelState *st) {
             const AntLogEntry *e = &st->entries[i];
             wchar_t tbuf[32], src[32];
             swprintf(tbuf, 32, L"%02u:%02u:%02u", e->ts.wHour, e->ts.wMinute, e->ts.wSecond);
-            if (e->thread_idx < 0) ant_wstrcpy(src, 32, L"引擎/探测");
+            if (e->thread_idx < 0) ant_wstrcpy(src, 32, ant_tr(STR_LP_SRC_ENGINE));
             else swprintf(src, 32, L"Ant #%d", e->thread_idx + 1);
 
             SetTextColor(memDC, c->text_muted);
@@ -106,7 +107,7 @@ static void paint_log_panel(HWND hwnd, LogPanelState *st) {
 
             COLORREF src_col = (e->thread_idx >= 0) ? ant_thread_color(e->thread_idx) : c->accent;
             SetTextColor(memDC, src_col);
-            RECT r1 = { 80, y, 152, y + LP_ROW_H };
+            RECT r1 = { 80, y, 168, y + LP_ROW_H };
             DrawTextW(memDC, src, -1, &r1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
             COLORREF msg_col = c->text_primary;
@@ -114,7 +115,7 @@ static void paint_log_panel(HWND hwnd, LogPanelState *st) {
             else if (e->level == ANT_LOG_WARN) msg_col = c->status_warn;
             else if (e->level == ANT_LOG_ERR) msg_col = c->status_error;
             SetTextColor(memDC, msg_col);
-            RECT r2 = { 158, y, w - 14, y + LP_ROW_H };
+            RECT r2 = { 174, y, w - 14, y + LP_ROW_H };
             DrawTextW(memDC, e->msg, -1, &r2, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         }
 
@@ -140,6 +141,20 @@ static void paint_log_panel(HWND hwnd, LogPanelState *st) {
     EndPaint(hwnd, &ps);
 }
 
+static void populate_filter_combo(HWND hwndFilter, int cur_sel) {
+    if (!hwndFilter) return;
+    SendMessageW(hwndFilter, CB_RESETCONTENT, 0, 0);
+    SendMessageW(hwndFilter, CB_ADDSTRING, 0, (LPARAM)ant_tr(STR_LP_FILTER_ALL));
+    SendMessageW(hwndFilter, CB_ADDSTRING, 0, (LPARAM)ant_tr(STR_LP_FILTER_ENGINE));
+    for (int i = 0; i < ANT_MAX_THREADS; i++) {
+        wchar_t lb[32];
+        swprintf(lb, 32, ant_tr(STR_LP_FILTER_THREAD_FMT), i + 1);
+        SendMessageW(hwndFilter, CB_ADDSTRING, 0, (LPARAM)lb);
+    }
+    if (cur_sel < 0 || cur_sel >= ANT_MAX_THREADS + 2) cur_sel = 0;
+    SendMessageW(hwndFilter, CB_SETCURSEL, (WPARAM)cur_sel, 0);
+}
+
 static LRESULT CALLBACK log_panel_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     LogPanelState *st = (LogPanelState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
 
@@ -151,20 +166,13 @@ static LRESULT CALLBACK log_panel_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LP
 
             st->hwndFilter = CreateWindowExW(0, L"COMBOBOX", NULL,
                                              WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
-                                             10, 6, 140, 240, hwnd, (HMENU)IDC_LOG_FILTER, g_app.hInstance, NULL);
+                                             10, 6, 152, 240, hwnd, (HMENU)IDC_LOG_FILTER, g_app.hInstance, NULL);
             SendMessageW(st->hwndFilter, WM_SETFONT, (WPARAM)g_app.hFontSmall, TRUE);
-            SendMessageW(st->hwndFilter, CB_ADDSTRING, 0, (LPARAM)L"全部线程日志");
-            SendMessageW(st->hwndFilter, CB_ADDSTRING, 0, (LPARAM)L"仅引擎 / 探测");
-            for (int i = 0; i < ANT_MAX_THREADS; i++) {
-                wchar_t lb[32];
-                swprintf(lb, 32, L"仅 Ant #%d", i + 1);
-                SendMessageW(st->hwndFilter, CB_ADDSTRING, 0, (LPARAM)lb);
-            }
-            SendMessageW(st->hwndFilter, CB_SETCURSEL, 0, 0);
+            populate_filter_combo(st->hwndFilter, 0);
 
-            st->hwndClear = CreateWindowExW(0, L"BUTTON", L"清空日志",
+            st->hwndClear = CreateWindowExW(0, L"BUTTON", ant_tr(STR_LP_BTN_CLEAR),
                                             WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-                                            158, 6, 76, 22, hwnd, (HMENU)IDC_LOG_CLEAR, g_app.hInstance, NULL);
+                                            170, 6, 82, 22, hwnd, (HMENU)IDC_LOG_CLEAR, g_app.hInstance, NULL);
             return 0;
         }
         case WM_SIZE:
@@ -196,7 +204,7 @@ static LRESULT CALLBACK log_panel_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 SetBkMode(dis->hDC, TRANSPARENT);
                 HGDIOBJ of = SelectObject(dis->hDC, g_app.hFontSmall);
                 SetTextColor(dis->hDC, c->text_primary);
-                DrawTextW(dis->hDC, L"清空日志", -1, &dis->rcItem, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                DrawTextW(dis->hDC, ant_tr(STR_LP_BTN_CLEAR), -1, &dis->rcItem, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 SelectObject(dis->hDC, of);
                 return TRUE;
             }
@@ -257,6 +265,21 @@ void ant_log_panel_apply_theme(HWND hwnd) {
     if (!hwnd) return;
     LogPanelState *st = (LogPanelState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
     if (st && st->hwndClear) InvalidateRect(st->hwndClear, NULL, TRUE);
+    InvalidateRect(hwnd, NULL, FALSE);
+}
+
+void ant_log_panel_refresh_language(HWND hwnd) {
+    if (!hwnd) return;
+    LogPanelState *st = (LogPanelState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    if (!st) return;
+    if (st->hwndFilter) {
+        int cur_sel = (int)SendMessageW(st->hwndFilter, CB_GETCURSEL, 0, 0);
+        populate_filter_combo(st->hwndFilter, cur_sel);
+    }
+    if (st->hwndClear) {
+        SetWindowTextW(st->hwndClear, ant_tr(STR_LP_BTN_CLEAR));
+        InvalidateRect(st->hwndClear, NULL, TRUE);
+    }
     InvalidateRect(hwnd, NULL, FALSE);
 }
 

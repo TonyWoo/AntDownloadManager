@@ -4,6 +4,7 @@
 #include "app.h"
 #include "resource.h"
 #include "util/url_parser.h"
+#include "util/i18n.h"
 #include <ole2.h>
 
 #define BASKET_W 144
@@ -201,7 +202,7 @@ static void paint_basket(HWND hwnd, BasketState *st) {
         HGDIOBJ of = SelectObject(memDC, g_app.hFontBold);
         SetTextColor(memDC, c->accent);
         RECT tr = { 42, 10, w - 8, 46 };
-        DrawTextW(memDC, L"松开鼠标\n新建下载!", -1, &tr, DT_CENTER | DT_VCENTER);
+        DrawTextW(memDC, ant_tr(STR_BASKET_DROP_PROMPT), -1, &tr, DT_CENTER | DT_VCENTER);
         SelectObject(memDC, of);
     } else if (st->active_tasks > 0) {
         wchar_t spd[32], sub[48];
@@ -213,7 +214,7 @@ static void paint_basket(HWND hwnd, BasketState *st) {
 
         SelectObject(memDC, g_app.hFontSmall);
         SetTextColor(memDC, c->text_secondary);
-        swprintf(sub, 48, L"%d 任务 · %.0f%%", st->active_tasks, st->avg_progress);
+        swprintf(sub, 48, ant_tr(STR_BASKET_ACTIVE_FMT), st->active_tasks, st->avg_progress);
         RECT r2 = { 42, 28, w - 8, 45 };
         DrawTextW(memDC, sub, -1, &r2, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         SelectObject(memDC, of);
@@ -221,12 +222,12 @@ static void paint_basket(HWND hwnd, BasketState *st) {
         HGDIOBJ of = SelectObject(memDC, g_app.hFontBold);
         SetTextColor(memDC, c->text_primary);
         RECT r1 = { 44, 11, w - 8, 28 };
-        DrawTextW(memDC, L"网络蚂蚁篮", -1, &r1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        DrawTextW(memDC, ant_tr(STR_BASKET_TITLE), -1, &r1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
         SelectObject(memDC, g_app.hFontSmall);
         SetTextColor(memDC, c->text_muted);
         RECT r2 = { 44, 29, w - 8, 45 };
-        DrawTextW(memDC, L"拖入链接下载", -1, &r2, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        DrawTextW(memDC, ant_tr(STR_BASKET_HINT), -1, &r2, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         SelectObject(memDC, of);
     }
 
@@ -252,20 +253,29 @@ static void paint_basket(HWND hwnd, BasketState *st) {
 static void show_basket_menu(HWND hwnd, BasketState *st) {
     HMENU hMenu = CreatePopupMenu();
     if (!hMenu) return;
-    AppendMenuW(hMenu, MF_STRING, IDM_FILE_NEW, L"新建下载任务...");
-    AppendMenuW(hMenu, MF_STRING, IDM_VIEW_SHOW_MAIN, L"显示主窗口");
+    AppendMenuW(hMenu, MF_STRING, IDM_FILE_NEW, ant_tr(STR_MENU_NEW_TASK));
+    AppendMenuW(hMenu, MF_STRING, IDM_VIEW_SHOW_MAIN, ant_tr(STR_MENU_SHOW_MAIN));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hMenu, MF_STRING, IDM_VIEW_THEME_TOGGLE,
-                ant_theme_is_dark() ? L"切换为浅色经典风格" : L"切换为深色现代扁平风");
+                ant_theme_is_dark() ? ant_tr(STR_MENU_THEME_SWITCH_LIGHT) : ant_tr(STR_MENU_THEME_SWITCH_DARK));
     AppendMenuW(hMenu, MF_STRING | (g_app.clipboard_monitor ? MF_CHECKED : 0),
-                IDM_TOOLS_CLIPBOARD_MONITOR, L"监控剪贴板自动捕获下载");
-    AppendMenuW(hMenu, MF_STRING, IDM_TOOLS_SETTINGS, L"偏好设置...");
+                IDM_TOOLS_CLIPBOARD_MONITOR, ant_tr(STR_MENU_CLIPBOARD_MONITOR));
+
+    HMENU hLang = CreatePopupMenu();
+    AntLang cur_lang = ant_i18n_get_lang();
+    AppendMenuW(hLang, MF_STRING | (cur_lang == ANT_LANG_ZH_CN ? MF_CHECKED : 0),
+                IDM_VIEW_LANG_ZH, ant_tr(STR_MENU_LANG_ZH));
+    AppendMenuW(hLang, MF_STRING | (cur_lang == ANT_LANG_EN_US ? MF_CHECKED : 0),
+                IDM_VIEW_LANG_EN, ant_tr(STR_MENU_LANG_EN));
+    AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hLang, ant_tr(STR_MENU_LANGUAGE));
+
+    AppendMenuW(hMenu, MF_STRING, IDM_TOOLS_SETTINGS, ant_tr(STR_MENU_SETTINGS));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hMenu, MF_STRING | (g_app.basket_topmost ? MF_CHECKED : 0),
-                IDM_VIEW_TOPMOST_BASKET, L"始终置顶");
-    AppendMenuW(hMenu, MF_STRING, IDM_VIEW_BASKET, L"隐藏悬浮蚂蚁篮");
+                IDM_VIEW_TOPMOST_BASKET, ant_tr(STR_MENU_ALWAYS_ON_TOP));
+    AppendMenuW(hMenu, MF_STRING, IDM_VIEW_BASKET, ant_tr(STR_MENU_HIDE_BASKET));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hMenu, MF_STRING, IDM_FILE_EXIT, L"退出网络蚂蚁");
+    AppendMenuW(hMenu, MF_STRING, IDM_FILE_EXIT, ant_tr(STR_MENU_EXIT_APP));
 
     POINT pt;
     GetCursorPos(&pt);
@@ -341,7 +351,7 @@ HWND ant_basket_create(HWND hwndMain, HINSTANCE hInst) {
     int y = workArea.top + 86;
 
     DWORD exStyle = WS_EX_TOOLWINDOW | (g_app.basket_topmost ? WS_EX_TOPMOST : 0);
-    return CreateWindowExW(exStyle, ANT_BASKET_CLASS, L"蚂蚁篮",
+    return CreateWindowExW(exStyle, ANT_BASKET_CLASS, ant_tr(STR_BASKET_WIN_TITLE),
                            WS_POPUP,
                            x, y, BASKET_W, BASKET_H, NULL, NULL, hInst, hwndMain);
 }

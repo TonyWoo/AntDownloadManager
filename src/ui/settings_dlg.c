@@ -4,6 +4,7 @@
 #include "app.h"
 #include "resource.h"
 #include "util/url_parser.h"
+#include "util/i18n.h"
 
 #define ANT_SETTINGS_DLG_CLASS L"AntSettingsDialogClass"
 
@@ -13,6 +14,7 @@ typedef struct {
     HWND hwndClipReset;
     HWND hwndSaveDir;
     HWND hwndThreads;
+    HWND hwndLanguage;
     HWND hwndBasketShow;
     HWND hwndBasketTop;
     HWND hwndShowSplash;
@@ -28,7 +30,7 @@ static bool browse_settings_folder(HWND owner, wchar_t *path_io, size_t cap) {
     BROWSEINFOW bi;
     memset(&bi, 0, sizeof(bi));
     bi.hwndOwner = owner;
-    bi.lpszTitle = L"选择默认文件保存目录";
+    bi.lpszTitle = ant_tr(STR_SET_BROWSE_TITLE);
     bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
     PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
     if (!pidl) return false;
@@ -65,13 +67,13 @@ static LRESULT CALLBACK settings_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam,
             DWORD multi_st = WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL | (dark ? WS_BORDER : 0);
 
             int pad_x = 20;
-            int content_w = 492;
+            int content_w = 504;
             int y = 16;
 
             /* Section 1: Clipboard Monitor */
-            HWND hSec1 = CreateWindowExW(0, L"STATIC", L"剪贴板智能监控",
+            HWND hSec1 = CreateWindowExW(0, L"STATIC", ant_tr(STR_SET_SEC_CLIPBOARD),
                                          WS_CHILD | WS_VISIBLE,
-                                         pad_x, y, 240, 20, hwnd, NULL, hi, NULL);
+                                         pad_x, y, 280, 20, hwnd, NULL, hi, NULL);
             SendMessageW(hSec1, WM_SETFONT, (WPARAM)g_app.hFontBold, TRUE);
             y += 26;
 
@@ -81,7 +83,7 @@ static LRESULT CALLBACK settings_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam,
             st->basket_top  = g_app.basket_topmost;
 
             st->hwndClipEnable = CreateWindowExW(0, L"BUTTON",
-                                                 L"监控剪贴板，发现可下载文件链接时自动弹出新建下载任务窗口",
+                                                 ant_tr(STR_SET_CHK_CLIP_ENABLE),
                                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
                                                  pad_x + 4, y, content_w - 8, 24,
                                                  hwnd, (HMENU)IDC_SET_CLIP_ENABLE, hi, NULL);
@@ -89,14 +91,14 @@ static LRESULT CALLBACK settings_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam,
             y += 28;
 
             HWND hExtLbl = CreateWindowExW(0, L"STATIC",
-                                           L"监控的文件扩展名（逗号分隔，留空则监控所有非网页直链）:",
+                                           ant_tr(STR_SET_LBL_CLIP_EXTS),
                                            WS_CHILD | WS_VISIBLE,
-                                           pad_x + 4, y, content_w - 110, 18, hwnd, NULL, hi, NULL);
+                                           pad_x + 4, y, content_w - 104, 18, hwnd, NULL, hi, NULL);
             SendMessageW(hExtLbl, WM_SETFONT, (WPARAM)g_app.hFontSmall, TRUE);
 
-            st->hwndClipReset = CreateWindowExW(0, L"BUTTON", L"恢复默认",
+            st->hwndClipReset = CreateWindowExW(0, L"BUTTON", ant_tr(STR_SET_BTN_CLIP_RESET),
                                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-                                                pad_x + content_w - 76, y - 3, 76, 22,
+                                                pad_x + content_w - 94, y - 3, 94, 22,
                                                 hwnd, (HMENU)IDC_SET_CLIP_RESET, hi, NULL);
             SendMessageW(st->hwndClipReset, WM_SETFONT, (WPARAM)g_app.hFontSmall, TRUE);
             y += 23;
@@ -108,42 +110,42 @@ static LRESULT CALLBACK settings_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam,
             y += 76;
 
             /* Section 2: General Download Settings */
-            HWND hSec2 = CreateWindowExW(0, L"STATIC", L"默认下载参数",
+            HWND hSec2 = CreateWindowExW(0, L"STATIC", ant_tr(STR_SET_SEC_GENERAL),
                                          WS_CHILD | WS_VISIBLE,
-                                         pad_x, y, 240, 20, hwnd, NULL, hi, NULL);
+                                         pad_x, y, 280, 20, hwnd, NULL, hi, NULL);
             SendMessageW(hSec2, WM_SETFONT, (WPARAM)g_app.hFontBold, TRUE);
             y += 26;
 
-            HWND hDirLbl = CreateWindowExW(0, L"STATIC", L"默认保存目录:",
+            HWND hDirLbl = CreateWindowExW(0, L"STATIC", ant_tr(STR_SET_LBL_SAVE_DIR),
                                            WS_CHILD | WS_VISIBLE | SS_LEFT,
-                                           pad_x + 4, y + 3, 94, 20, hwnd, NULL, hi, NULL);
+                                           pad_x + 4, y + 3, 108, 20, hwnd, NULL, hi, NULL);
             SendMessageW(hDirLbl, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
 
             st->hwndSaveDir = CreateWindowExW(edit_ex, L"EDIT", g_app.last_save_dir, edit_st,
-                                              pad_x + 102, y, content_w - 182, 24,
+                                              pad_x + 114, y, content_w - 198, 24,
                                               hwnd, (HMENU)IDC_SET_SAVE_DIR, hi, NULL);
             SendMessageW(st->hwndSaveDir, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
 
-            HWND hBrowse = CreateWindowExW(0, L"BUTTON", L"浏览...",
+            HWND hBrowse = CreateWindowExW(0, L"BUTTON", ant_tr(STR_NEW_BTN_BROWSE),
                                            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-                                           pad_x + content_w - 72, y, 72, 24,
+                                           pad_x + content_w - 76, y, 76, 24,
                                            hwnd, (HMENU)IDC_SET_BROWSE_DIR, hi, NULL);
             SendMessageW(hBrowse, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
             y += 34;
 
-            HWND hThrLbl = CreateWindowExW(0, L"STATIC", L"默认蚂蚁线程:",
+            HWND hThrLbl = CreateWindowExW(0, L"STATIC", ant_tr(STR_SET_LBL_THREADS),
                                            WS_CHILD | WS_VISIBLE | SS_LEFT,
-                                           pad_x + 4, y + 3, 94, 20, hwnd, NULL, hi, NULL);
+                                           pad_x + 4, y + 3, 108, 20, hwnd, NULL, hi, NULL);
             SendMessageW(hThrLbl, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
 
             st->hwndThreads = CreateWindowExW(0, L"COMBOBOX", NULL,
                                               WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL,
-                                              pad_x + 102, y, 110, 260,
+                                              pad_x + 114, y, 120, 260,
                                               hwnd, (HMENU)IDC_SET_THREADS, hi, NULL);
             SendMessageW(st->hwndThreads, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
             for (int i = 1; i <= ANT_MAX_THREADS; i++) {
                 wchar_t tb[32];
-                swprintf(tb, 32, L"%d 线程", i);
+                swprintf(tb, 32, ant_tr(i == 1 ? STR_NEW_THREAD_ITEM_SINGULAR : STR_NEW_THREAD_ITEM_PLURAL), i);
                 SendMessageW(st->hwndThreads, CB_ADDSTRING, 0, (LPARAM)tb);
             }
             int sel_thr = g_app.last_thread_count - 1;
@@ -152,38 +154,54 @@ static LRESULT CALLBACK settings_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam,
             y += 40;
 
             /* Section 3: Interface & Startup */
-            HWND hSec3 = CreateWindowExW(0, L"STATIC", L"界面与启动",
-                                         WS_CHILD | WS_VISIBLE,
-                                         pad_x, y, 240, 20, hwnd, NULL, hi, NULL);
+            HWND hSec3 = CreateWindowExW(0, L"STATIC", ant_tr(STR_SET_SEC_UI),
+                                         WS_CHILD | WS_VISIBLE | SS_NOPREFIX,
+                                         pad_x, y, 280, 20, hwnd, NULL, hi, NULL);
             SendMessageW(hSec3, WM_SETFONT, (WPARAM)g_app.hFontBold, TRUE);
             y += 26;
 
-            st->hwndShowSplash = CreateWindowExW(0, L"BUTTON", L"启动时显示专业启动画面 (Splash Window)",
+            HWND hLangLbl = CreateWindowExW(0, L"STATIC", ant_tr(STR_SET_LBL_LANGUAGE),
+                                            WS_CHILD | WS_VISIBLE | SS_LEFT,
+                                            pad_x + 4, y + 3, 108, 20, hwnd, NULL, hi, NULL);
+            SendMessageW(hLangLbl, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
+
+            st->hwndLanguage = CreateWindowExW(0, L"COMBOBOX", NULL,
+                                               WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL,
+                                               pad_x + 114, y, 160, 120,
+                                               hwnd, (HMENU)IDC_SET_LANGUAGE, hi, NULL);
+            SendMessageW(st->hwndLanguage, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
+            SendMessageW(st->hwndLanguage, CB_ADDSTRING, 0, (LPARAM)ant_tr(STR_MENU_LANG_ZH));
+            SendMessageW(st->hwndLanguage, CB_ADDSTRING, 0, (LPARAM)ant_tr(STR_MENU_LANG_EN));
+            SendMessageW(st->hwndLanguage, CB_SETCURSEL,
+                         (WPARAM)(ant_i18n_get_lang() == ANT_LANG_EN_US ? 1 : 0), 0);
+            y += 34;
+
+            st->hwndShowSplash = CreateWindowExW(0, L"BUTTON", ant_tr(STR_SET_CHK_SPLASH),
                                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-                                                 pad_x + 4, y, 360, 24,
+                                                 pad_x + 4, y, 420, 24,
                                                  hwnd, (HMENU)IDC_SET_SHOW_SPLASH, hi, NULL);
             SendMessageW(st->hwndShowSplash, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
             y += 28;
 
-            st->hwndBasketShow = CreateWindowExW(0, L"BUTTON", L"显示桌面悬浮蚂蚁篮",
+            st->hwndBasketShow = CreateWindowExW(0, L"BUTTON", ant_tr(STR_SET_CHK_BASKET_SHOW),
                                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-                                                 pad_x + 4, y, 196, 24,
+                                                 pad_x + 4, y, 224, 24,
                                                  hwnd, (HMENU)IDC_SET_BASKET_SHOW, hi, NULL);
             SendMessageW(st->hwndBasketShow, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
 
-            st->hwndBasketTop = CreateWindowExW(0, L"BUTTON", L"悬浮蚂蚁篮始终置顶",
+            st->hwndBasketTop = CreateWindowExW(0, L"BUTTON", ant_tr(STR_SET_CHK_BASKET_TOP),
                                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-                                                pad_x + 216, y, 196, 24,
+                                                pad_x + 236, y, 250, 24,
                                                 hwnd, (HMENU)IDC_SET_BASKET_TOP, hi, NULL);
             SendMessageW(st->hwndBasketTop, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
             y += 38;
 
             /* Bottom OK / Cancel buttons */
-            HWND hOk = CreateWindowExW(0, L"BUTTON", L"保存设置",
+            HWND hOk = CreateWindowExW(0, L"BUTTON", ant_tr(STR_SET_BTN_SAVE),
                                        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-                                       pad_x + content_w - 186, y, 90, 30,
+                                       pad_x + content_w - 190, y, 96, 30,
                                        hwnd, (HMENU)IDOK, hi, NULL);
-            HWND hCancel = CreateWindowExW(0, L"BUTTON", L"取消",
+            HWND hCancel = CreateWindowExW(0, L"BUTTON", ant_tr(STR_NEW_BTN_CANCEL),
                                            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
                                            pad_x + content_w - 86, y, 86, 30,
                                            hwnd, (HMENU)IDCANCEL, hi, NULL);
@@ -207,8 +225,8 @@ static LRESULT CALLBACK settings_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam,
             RECT rc;
             GetClientRect(hwnd, &rc);
             /* Subtle horizontal divider lines between sections */
-            ant_gfx_draw_line(hdc, 20.0f, 160.0f, (float)(rc.right - 20), 160.0f, c->border, 1.0f);
-            ant_gfx_draw_line(hdc, 20.0f, 268.0f, (float)(rc.right - 20), 268.0f, c->border, 1.0f);
+            ant_gfx_draw_line(hdc, 20.0f, 162.0f, (float)(rc.right - 20), 162.0f, c->border, 1.0f);
+            ant_gfx_draw_line(hdc, 20.0f, 263.0f, (float)(rc.right - 20), 263.0f, c->border, 1.0f);
             EndPaint(hwnd, &ps);
             return 0;
         }
@@ -294,7 +312,7 @@ static LRESULT CALLBACK settings_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam,
                 wchar_t dir[MAX_PATH] = {0};
                 GetWindowTextW(st->hwndSaveDir, dir, MAX_PATH);
                 if (dir[0] == L'\0') {
-                    MessageBoxW(hwnd, L"请选择有效的默认保存目录。", L"提示", MB_ICONWARNING);
+                    MessageBoxW(hwnd, ant_tr(STR_SET_ERR_INVALID_DIR), ant_tr(STR_HINT_TITLE), MB_ICONWARNING);
                     SetFocus(st->hwndSaveDir);
                     return 0;
                 }
@@ -311,6 +329,9 @@ static LRESULT CALLBACK settings_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam,
                 if (sel >= 0 && sel < ANT_MAX_THREADS) {
                     g_app.last_thread_count = sel + 1;
                 }
+                int lang_sel = (int)SendMessageW(st->hwndLanguage, CB_GETCURSEL, 0, 0);
+                ant_i18n_set_lang(lang_sel == 1 ? ANT_LANG_EN_US : ANT_LANG_ZH_CN);
+
                 g_app.show_splash = st->show_splash;
                 g_app.basket_visible = st->basket_show;
                 g_app.basket_topmost = st->basket_top;
@@ -356,7 +377,7 @@ bool ant_show_settings_dialog(HWND hwndParent) {
     SettingsDlgState st;
     memset(&st, 0, sizeof(st));
 
-    int dlg_w = 548, dlg_h = 434;
+    int dlg_w = 560, dlg_h = 478;
     int x = CW_USEDEFAULT, y = CW_USEDEFAULT;
     if (hwndParent && IsWindow(hwndParent) && IsWindowVisible(hwndParent)) {
         RECT pr;
@@ -369,7 +390,7 @@ bool ant_show_settings_dialog(HWND hwndParent) {
     }
 
     if (hwndParent) EnableWindow(hwndParent, FALSE);
-    HWND hwndDlg = CreateWindowExW(WS_EX_DLGMODALFRAME, ANT_SETTINGS_DLG_CLASS, L"偏好设置 - 网络蚂蚁",
+    HWND hwndDlg = CreateWindowExW(WS_EX_DLGMODALFRAME, ANT_SETTINGS_DLG_CLASS, ant_tr(STR_SET_TITLE),
                                    WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
                                    x, y, dlg_w, dlg_h, hwndParent, NULL, g_app.hInstance, &st);
 

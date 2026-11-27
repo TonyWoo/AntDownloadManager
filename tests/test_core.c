@@ -1,6 +1,7 @@
 #include "common.h"
 #include "util/crc32.h"
 #include "util/url_parser.h"
+#include "util/i18n.h"
 #include "core/task.h"
 #include "core/storage.h"
 #include "core/engine.h"
@@ -134,6 +135,45 @@ static void test_meta_roundtrip(void) {
     ant_task_destroy(t2);
 }
 
+static void test_i18n(void) {
+    AntLang parsed = ANT_LANG_ZH_CN;
+    ASSERT_TRUE(ant_i18n_parse_code(L"en-US", &parsed) && parsed == ANT_LANG_EN_US, "parse en-US");
+    ASSERT_TRUE(ant_i18n_parse_code(L"EN", &parsed) && parsed == ANT_LANG_EN_US, "parse EN case-insensitive");
+    ASSERT_TRUE(ant_i18n_parse_code(L"zh-CN", &parsed) && parsed == ANT_LANG_ZH_CN, "parse zh-CN");
+    ASSERT_TRUE(ant_i18n_parse_code(L"0", &parsed) && parsed == ANT_LANG_ZH_CN, "parse legacy numeric 0");
+    ASSERT_TRUE(ant_i18n_parse_code(L"1", &parsed) && parsed == ANT_LANG_EN_US, "parse legacy numeric 1");
+    ASSERT_TRUE(!ant_i18n_parse_code(L"fr-FR", &parsed), "reject unsupported language code");
+    ASSERT_TRUE(wcscmp(ant_i18n_lang_code(ANT_LANG_ZH_CN), L"zh-CN") == 0, "zh-CN code");
+    ASSERT_TRUE(wcscmp(ant_i18n_lang_code(ANT_LANG_EN_US), L"en-US") == 0, "en-US code");
+
+    /* Verify every string ID is populated and non-empty for both Chinese and English */
+    bool all_ok = true;
+    for (int i = 0; i < (int)STR_COUNT; i++) {
+        const wchar_t *zh = ant_tr_lang(ANT_LANG_ZH_CN, (AntStrId)i);
+        const wchar_t *en = ant_tr_lang(ANT_LANG_EN_US, (AntStrId)i);
+        if (!zh || zh[0] == L'\0' || !en || en[0] == L'\0') {
+            all_ok = false;
+            printf("[FAIL] Missing translation for AntStrId=%d\n", i);
+        }
+    }
+    ASSERT_TRUE(all_ok, "all string IDs populated in both zh-CN and en-US");
+
+    /* Verify live language switching affects core status helpers */
+    ant_i18n_set_lang(ANT_LANG_ZH_CN);
+    ASSERT_TRUE(ant_i18n_get_lang() == ANT_LANG_ZH_CN, "switch to zh-CN");
+    ASSERT_TRUE(wcscmp(ant_task_status_text(TASK_DOWNLOADING), L"下载中") == 0, "zh-CN task status");
+    ASSERT_TRUE(wcscmp(ant_thread_state_text(THR_DONE), L"已完成") == 0, "zh-CN thread state");
+
+    ant_i18n_set_lang(ANT_LANG_EN_US);
+    ASSERT_TRUE(ant_i18n_get_lang() == ANT_LANG_EN_US, "switch to en-US");
+    ASSERT_TRUE(wcscmp(ant_task_status_text(TASK_DOWNLOADING), L"Downloading") == 0, "en-US task status");
+    ASSERT_TRUE(wcscmp(ant_thread_state_text(THR_DONE), L"Completed") == 0, "en-US thread state");
+    ASSERT_TRUE(wcscmp(ant_tr(STR_TB_NEW), L"+ New Task") == 0, "en-US toolbar label");
+
+    /* Restore system default */
+    ant_i18n_init();
+}
+
 static int run_download_cli(const char *url_a, const char *dir_a, int threads, bool do_pause_resume) {
     wchar_t url[ANT_MAX_URL], dir[MAX_PATH];
     ant_utf8_to_wide(url_a, url, ANT_MAX_URL);
@@ -221,6 +261,7 @@ int main(int argc, char **argv) {
     test_url_parser();
     test_segment_init_and_steal();
     test_meta_roundtrip();
+    test_i18n();
 
     printf("Unit tests finished: %d passed, %d failed\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;

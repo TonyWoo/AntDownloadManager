@@ -10,6 +10,7 @@ set(APP_SOURCES
     src/util/crc32.c
     src/util/url_parser.c
     src/util/ring_log.c
+    src/util/i18n.c
     src/core/speed_meter.c
     src/core/task.c
     src/core/storage.c
@@ -25,6 +26,7 @@ set(APP_SOURCES
     src/ui/log_panel.c
     src/ui/new_task_dlg.c
     src/ui/settings_dlg.c
+    src/ui/about_dlg.c
     src/ui/splash_wnd.c
     src/ui/tray_icon.c
     src/ui/drop_basket.c
@@ -63,6 +65,7 @@ add_executable(test_core
     src/util/crc32.c
     src/util/url_parser.c
     src/util/ring_log.c
+    src/util/i18n.c
     src/core/speed_meter.c
     src/core/task.c
     src/core/storage.c

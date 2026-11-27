@@ -1,5 +1,6 @@
 #include "core/task.h"
 #include "util/url_parser.h"
+#include "util/i18n.h"
 
 void ant_task_rebuild_paths(AntTask *task) {
     if (!task) return;
@@ -53,7 +54,7 @@ AntTask *ant_task_create(uint32_t id, const wchar_t *url, const wchar_t *save_di
         task->threads[i].active_seg_idx = -1;
         task->threads[i].state = THR_IDLE;
         ant_speed_meter_init(&task->threads[i].speed);
-        ant_wstrcpy(task->threads[i].status_text, 96, L"就绪");
+        ant_wstrcpy(task->threads[i].status_text, 96, ant_tr(STR_THR_ST_READY));
     }
 
     ant_task_rebuild_paths(task);
@@ -151,26 +152,26 @@ void ant_task_capture_snapshot(AntTask *task, AntTaskSnapshot *out) {
 
 const wchar_t *ant_task_status_text(AntTaskStatus st) {
     switch (st) {
-        case TASK_QUEUED:      return L"排队中";
-        case TASK_PROBING:     return L"连接探测";
-        case TASK_DOWNLOADING: return L"下载中";
-        case TASK_PAUSING:     return L"正在暂停";
-        case TASK_PAUSED:      return L"已暂停";
-        case TASK_COMPLETED:   return L"已完成";
-        case TASK_ERROR:       return L"出错";
-        default:               return L"未知";
+        case TASK_QUEUED:      return ant_tr(STR_TASK_ST_QUEUED);
+        case TASK_PROBING:     return ant_tr(STR_TASK_ST_PROBING);
+        case TASK_DOWNLOADING: return ant_tr(STR_TASK_ST_DOWNLOADING);
+        case TASK_PAUSING:     return ant_tr(STR_TASK_ST_PAUSING);
+        case TASK_PAUSED:      return ant_tr(STR_TASK_ST_PAUSED);
+        case TASK_COMPLETED:   return ant_tr(STR_TASK_ST_COMPLETED);
+        case TASK_ERROR:       return ant_tr(STR_TASK_ST_ERROR);
+        default:               return ant_tr(STR_TASK_ST_UNKNOWN);
     }
 }
 
 const wchar_t *ant_thread_state_text(AntThreadState st) {
     switch (st) {
-        case THR_IDLE:        return L"空闲";
-        case THR_CONNECTING:  return L"连接中";
-        case THR_DOWNLOADING: return L"下载中";
-        case THR_RETRY_WAIT:  return L"等待重试";
-        case THR_PAUSED:      return L"已暂停";
-        case THR_DONE:        return L"已完成";
-        case THR_ERROR:       return L"错误";
+        case THR_IDLE:        return ant_tr(STR_THR_ST_IDLE);
+        case THR_CONNECTING:  return ant_tr(STR_THR_ST_CONNECTING);
+        case THR_DOWNLOADING: return ant_tr(STR_THR_ST_DOWNLOADING);
+        case THR_RETRY_WAIT:  return ant_tr(STR_THR_ST_RETRY_WAIT);
+        case THR_PAUSED:      return ant_tr(STR_THR_ST_PAUSED);
+        case THR_DONE:        return ant_tr(STR_THR_ST_DONE);
+        case THR_ERROR:       return ant_tr(STR_THR_ST_ERROR);
         default:              return L"-";
     }
 }

@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="1024" height="1024">
+  <defs>
+    <!-- Radiant bright sky-cyan to azure-turquoise squircle background -->
+    <linearGradient id="bgGrad" x1="10%" y1="5%" x2="90%" y2="95%">
+      <stop offset="0%" stop-color="#4AE0FF"/>
+      <stop offset="48%" stop-color="#0BA6F8"/>
+      <stop offset="100%" stop-color="#00C6CE"/>
+    </linearGradient>
+
+    <!-- Soft sunlit top radial highlight -->
+    <radialGradient id="topGlow" cx="50%" cy="14%" r="64%">
+      <stop offset="0%" stop-color="#C8FAFF" stop-opacity="0.90"/>
+      <stop offset="48%" stop-color="#5CE8FF" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#0095F6" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Subtle bottom-left depth blue -->
+    <radialGradient id="botDepth" cx="15%" cy="90%" r="58%">
+      <stop offset="0%" stop-color="#0074E4" stop-opacity="0.50"/>
+      <stop offset="100%" stop-color="#0074E4" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Squircle luminous bevel border -->
+    <linearGradient id="rimGrad" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#D8FBFF" stop-opacity="0.95"/>
+      <stop offset="45%" stop-color="#66E2FF" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#006AC6" stop-opacity="0.88"/>
+    </linearGradient>
+
+    <!-- Vivid coral-red faceted ant gradients -->
+    <linearGradient id="antLeft" x1="15%" y1="8%" x2="85%" y2="92%">
+      <stop offset="0%" stop-color="#FF7448"/>
+      <stop offset="52%" stop-color="#FF4224"/>
+      <stop offset="100%" stop-color="#E62812"/>
+    </linearGradient>
+    <linearGradient id="antRight" x1="15%" y1="8%" x2="85%" y2="92%">
+      <stop offset="0%" stop-color="#FF5430"/>
+      <stop offset="52%" stop-color="#E82A14"/>
+      <stop offset="100%" stop-color="#C81808"/>
+    </linearGradient>
+    <linearGradient id="antennaGrad" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#FF7648"/>
+      <stop offset="100%" stop-color="#EC2E16"/>
+    </linearGradient>
+
+    <!-- Rich glossy dark pupil gradient -->
+    <radialGradient id="pupilGrad" cx="38%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#22304A"/>
+      <stop offset="50%" stop-color="#0D1424"/>
+      <stop offset="100%" stop-color="#050810"/>
+    </radialGradient>
+
+    <!-- Crisp subtle drop shadow -->
+    <filter id="emblemShadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="8" stdDeviation="7" flood-color="#00448A" flood-opacity="0.30"/>
+    </filter>
+
+    <!-- Full-bleed Windows 11 squircle (tight 6px padding so 24/32px taskbar icon is maximum size!) -->
+    <clipPath id="squircleClip">
+      <rect x="6" y="6" width="500" height="500" rx="114" ry="114"/>
+    </clipPath>
+  </defs>
+
+  <!-- 1. Full-Size Bright Squircle Base Plate -->
+  <g clip-path="url(#squircleClip)">
+    <rect x="6" y="6" width="500" height="500" rx="114" ry="114" fill="url(#bgGrad)"/>
+    <rect x="6" y="6" width="500" height="500" rx="114" ry="114" fill="url(#topGlow)"/>
+    <rect x="6" y="6" width="500" height="500" rx="114" ry="114" fill="url(#botDepth)"/>
+    <rect x="11" y="11" width="490" height="490" rx="109" ry="109" fill="none" stroke="url(#rimGrad)" stroke-width="10"/>
+  </g>
+
+  <!-- 2. HERO OVERSIZED ANT (~78% of canvas!) + Punchy Compact Bottom Download Arrow -->
+  <g filter="url(#emblemShadow)">
+    <!-- 2a. Compact, Bold Pure-White Download Arrow tucked cleanly at bottom -->
+    <path d="M 196 364 L 316 364 L 316 398 L 368 398 L 256 482 L 144 398 L 196 398 Z"
+          fill="#FFFFFF" stroke="#FFFFFF" stroke-width="6" stroke-linejoin="round"/>
+
+    <!-- 2b. Thick Pure-White Sticker Backing around MASSIVE Ant Head & Bold Antennae -->
+    <g fill="none" stroke="#FFFFFF" stroke-linecap="round" stroke-linejoin="round">
+      <!-- Bold wide left antenna backing -->
+      <path d="M 200 124 C 180 62, 138 38, 96 46 C 72 51, 56 70, 50 96" stroke-width="56"/>
+      <!-- Bold wide right antenna backing -->
+      <path d="M 312 124 C 332 62, 374 38, 416 46 C 440 51, 456 70, 462 96" stroke-width="56"/>
+    </g>
+    <!-- Massive Ant Head white backing -->
+    <path d="M 256 102
+             C 326 102, 392 130, 416 178
+             C 436 220, 422 272, 382 310
+             C 346 344, 296 372, 256 388
+             C 216 372, 166 344, 130 310
+             C 90 272, 76 220, 96 178
+             C 120 130, 186 102, 256 102 Z"
+          fill="#FFFFFF" stroke="#FFFFFF" stroke-width="30" stroke-linejoin="round"/>
+
+    <!-- 2c. Bold Vivid Coral-Red Antennae -->
+    <g fill="none" stroke="url(#antennaGrad)" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M 200 124 C 180 62, 138 38, 96 46 C 72 51, 56 70, 50 96" stroke-width="30"/>
+      <path d="M 312 124 C 332 62, 374 38, 416 46 C 440 51, 456 70, 462 96" stroke-width="30"/>
+    </g>
+    <!-- Specular sheen on antennae -->
+    <g fill="none" stroke="#FFB294" stroke-opacity="0.72" stroke-linecap="round">
+      <path d="M 164 68 C 138 46, 108 42, 82 54" stroke-width="7"/>
+      <path d="M 348 68 C 374 46, 404 42, 430 54" stroke-width="7"/>
+    </g>
+
+    <!-- 2d. MASSIVE Faceted 2-Tone Coral-Red Ant Head (~340px wide!) -->
+    <path d="M 256 102
+             C 186 102, 120 130, 96 178
+             C 76 220, 90 272, 130 310
+             C 166 344, 216 372, 256 388 Z"
+          fill="url(#antLeft)"/>
+    <path d="M 256 102
+             C 326 102, 392 130, 416 178
+             C 436 220, 422 272, 382 310
+             C 346 344, 296 372, 256 388 Z"
+          fill="url(#antRight)"/>
+    <!-- Forehead glossy highlight -->
+    <path d="M 194 124 C 228 112, 284 112, 318 124" fill="none" stroke="#FFA586" stroke-width="9" stroke-linecap="round" stroke-opacity="0.68"/>
+
+    <!-- 2e. BIG, BOLD, UNMISTAKABLE Eyes with Glossy Dark Pupils & Catchlights (clearly visible even at 24x24!) -->
+    <!-- Left Eye -->
+    <g transform="translate(182, 236) rotate(-18)">
+      <ellipse cx="0" cy="0" rx="43" ry="54" fill="#FFFFFF"/>
+      <ellipse cx="6" cy="5" rx="26" ry="34" fill="url(#pupilGrad)"/>
+      <!-- Big primary catchlight -->
+      <circle cx="-3" cy="-10" r="10.5" fill="#FFFFFF"/>
+      <!-- Secondary catchlight -->
+      <circle cx="14" cy="17" r="4.2" fill="#FFFFFF" fill-opacity="0.85"/>
+    </g>
+
+    <!-- Right Eye -->
+    <g transform="translate(330, 236) rotate(18)">
+      <ellipse cx="0" cy="0" rx="43" ry="54" fill="#FFFFFF"/>
+      <ellipse cx="-6" cy="5" rx="26" ry="34" fill="url(#pupilGrad)"/>
+      <!-- Big primary catchlight -->
+      <circle cx="-14" cy="-10" r="10.5" fill="#FFFFFF"/>
+      <!-- Secondary catchlight -->
+      <circle cx="3" cy="17" r="4.2" fill="#FFFFFF" fill-opacity="0.85"/>
+    </g>
+  </g>
+</svg>

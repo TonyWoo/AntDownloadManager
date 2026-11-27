@@ -2,6 +2,7 @@
 #include "ui/theme.h"
 #include "ui/gfx.h"
 #include "app.h"
+#include "util/i18n.h"
 
 #define SB_ITEM_COUNT 5
 #define SB_TOP_PAD    10
@@ -82,8 +83,12 @@ static void paint_sidebar(HWND hwnd, SidebarState *st) {
     SelectObject(memDC, op);
     DeleteObject(divPen);
 
-    static const wchar_t *labels[SB_ITEM_COUNT] = {
-        L"全部任务", L"正在下载", L"已暂停", L"已完成", L"下载出错"
+    const wchar_t *labels[SB_ITEM_COUNT] = {
+        ant_tr(STR_CAT_ALL),
+        ant_tr(STR_CAT_DOWNLOADING),
+        ant_tr(STR_CAT_PAUSED),
+        ant_tr(STR_CAT_COMPLETED),
+        ant_tr(STR_CAT_ERROR)
     };
 
     SetBkMode(memDC, TRANSPARENT);
@@ -118,7 +123,7 @@ static void paint_sidebar(HWND hwnd, SidebarState *st) {
         SelectObject(memDC, is_sel ? g_app.hFontBold : g_app.hFontUI);
         SetTextColor(memDC, is_sel ? c->text_primary : c->text_secondary);
         RECT txtRc = { itemRc.left + 36, itemRc.top, itemRc.right - 34, itemRc.bottom };
-        DrawTextW(memDC, labels[i], -1, &txtRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        DrawTextW(memDC, labels[i], -1, &txtRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
         /* Right count pill badge */
         wchar_t cnt_str[16];

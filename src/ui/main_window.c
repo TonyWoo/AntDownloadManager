@@ -13,14 +13,16 @@
 #include "ui/log_panel.h"
 #include "ui/new_task_dlg.h"
 #include "ui/settings_dlg.h"
+#include "ui/about_dlg.h"
 #include "ui/tray_icon.h"
 #include "ui/drop_basket.h"
 #include "util/url_parser.h"
+#include "util/i18n.h"
 
 #define TIMER_UI_REFRESH      101
 #define TIMER_CLIPBOARD_CHECK 102
 #define TOOLBAR_H        48
-#define LEFT_SIDEBAR_W   168
+#define LEFT_SIDEBAR_W   178
 #define SPLITTER_H       8
 #define TABBAR_H         34
 #define STATUSBAR_H      28
@@ -28,24 +30,50 @@
 
 typedef struct {
     int id;
-    const wchar_t *label;
-    int width;
+    AntStrId label_id;
+    int width_zh;
+    int width_en;
     bool is_primary;
     bool right_align;
     bool icon_only;
 } ToolbarBtnDef;
 
 static const ToolbarBtnDef g_tb_btns[TB_BTN_COUNT] = {
-    { IDM_FILE_NEW,          L"+ 新建下载", 100, true,  false, false },
-    { IDM_TASK_START,        L"开始",        66, false, false, false },
-    { IDM_TASK_PAUSE,        L"暂停",        66, false, false, false },
-    { IDM_TASK_PAUSE_ALL,    L"全部暂停",    84, false, false, false },
-    { IDM_TASK_DELETE,       L"删除",        66, false, false, false },
-    { IDM_TASK_OPEN_DIR,     L"打开目录",    84, false, false, false },
-    { IDM_VIEW_BASKET,       L"蚂蚁篮",      76, false, false, false },
-    { IDM_VIEW_THEME_TOGGLE, L"",            34, false, true,  true  },
-    { IDM_VIEW_MENU_POPUP,   L"",            34, false, true,  true  }
+    { IDM_FILE_NEW,          STR_TB_NEW,       100, 104, true,  false, false },
+    { IDM_TASK_START,        STR_TB_START,      66,  74, false, false, false },
+    { IDM_TASK_PAUSE,        STR_TB_PAUSE,      66,  78, false, false, false },
+    { IDM_TASK_PAUSE_ALL,    STR_TB_PAUSE_ALL,  84,  96, false, false, false },
+    { IDM_TASK_DELETE,       STR_TB_DELETE,     66,  80, false, false, false },
+    { IDM_TASK_OPEN_DIR,     STR_TB_OPEN_DIR,   84, 108, false, false, false },
+    { IDM_VIEW_BASKET,       STR_TB_BASKET,     76,  82, false, false, false },
+    { IDM_VIEW_THEME_TOGGLE, STR_COUNT,         34,  34, false, true,  true  },
+    { IDM_VIEW_MENU_POPUP,   STR_COUNT,         34,  34, false, true,  true  }
 };
+
+static int tb_btn_width(const ToolbarBtnDef *def) {
+    if (!def) return 66;
+    return (ant_i18n_get_lang() == ANT_LANG_EN_US) ? def->width_en : def->width_zh;
+}
+
+static const wchar_t *tb_btn_label(const ToolbarBtnDef *def) {
+    if (!def || def->icon_only || def->label_id == STR_COUNT) return L"";
+    return ant_tr(def->label_id);
+}
+
+static const wchar_t *tb_btn_tooltip(int cmd_id) {
+    switch (cmd_id) {
+        case IDM_FILE_NEW:          return ant_tr(STR_TIP_NEW);
+        case IDM_TASK_START:        return ant_tr(STR_TIP_START);
+        case IDM_TASK_PAUSE:        return ant_tr(STR_TIP_PAUSE);
+        case IDM_TASK_PAUSE_ALL:    return ant_tr(STR_TIP_PAUSE_ALL);
+        case IDM_TASK_DELETE:       return ant_tr(STR_TIP_DELETE);
+        case IDM_TASK_OPEN_DIR:     return ant_tr(STR_TIP_OPEN_DIR);
+        case IDM_VIEW_BASKET:       return ant_tr(STR_TIP_BASKET);
+        case IDM_VIEW_THEME_TOGGLE: return ant_theme_is_dark() ? ant_tr(STR_TIP_THEME_TO_LIGHT) : ant_tr(STR_TIP_THEME_TO_DARK);
+        case IDM_VIEW_MENU_POPUP:   return ant_tr(STR_TIP_MENU);
+        default:                    return NULL;
+    }
+}
 
 typedef struct {
     HWND hwndBtns[TB_BTN_COUNT];
@@ -177,7 +205,7 @@ static void draw_owner_toolbar_button(DRAWITEMSTRUCT *dis) {
         return;
     }
 
-    const wchar_t *label = def ? def->label : L"";
+    const wchar_t *label = tb_btn_label(def);
     SetBkMode(hdc, TRANSPARENT);
     HGDIOBJ of = SelectObject(hdc, primary ? g_app.hFontBold : g_app.hFontUI);
     SetTextColor(hdc, fg);
@@ -209,20 +237,20 @@ static LRESULT CALLBACK tb_btn_hover_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
     return DefSubclassProc(hwnd, msg, wParam, lParam);
 }
 
-static void update_theme_tooltip(MainWinState *st) {
+static void update_all_tooltips(MainWinState *st) {
     if (!st || !st->hwndTooltip) return;
     for (int i = 0; i < TB_BTN_COUNT; i++) {
-        if (g_tb_btns[i].id == IDM_VIEW_THEME_TOGGLE && st->hwndBtns[i]) {
-            TTTOOLINFOW ti;
-            memset(&ti, 0, sizeof(ti));
-            ti.cbSize = sizeof(ti);
-            ti.hwnd = GetParent(st->hwndBtns[i]);
-            ti.uFlags = TTF_IDISHWND;
-            ti.uId = (UINT_PTR)st->hwndBtns[i];
-            ti.lpszText = ant_theme_is_dark() ? L"切换为浅色风格 (Ctrl+T)" : L"切换为深色风格 (Ctrl+T)";
-            SendMessageW(st->hwndTooltip, TTM_UPDATETIPTEXTW, 0, (LPARAM)&ti);
-            break;
-        }
+        if (!st->hwndBtns[i]) continue;
+        const wchar_t *tip = tb_btn_tooltip(g_tb_btns[i].id);
+        if (!tip) continue;
+        TTTOOLINFOW ti;
+        memset(&ti, 0, sizeof(ti));
+        ti.cbSize = sizeof(ti);
+        ti.hwnd = GetParent(st->hwndBtns[i]);
+        ti.uFlags = TTF_IDISHWND;
+        ti.uId = (UINT_PTR)st->hwndBtns[i];
+        ti.lpszText = (LPWSTR)tip;
+        SendMessageW(st->hwndTooltip, TTM_UPDATETIPTEXTW, 0, (LPARAM)&ti);
     }
 }
 
@@ -236,18 +264,7 @@ static void init_toolbar_tooltips(HWND hwnd, MainWinState *st) {
     SendMessageW(st->hwndTooltip, TTM_SETMAXTIPWIDTH, 0, 260);
     for (int i = 0; i < TB_BTN_COUNT; i++) {
         if (!st->hwndBtns[i]) continue;
-        const wchar_t *tip = NULL;
-        switch (g_tb_btns[i].id) {
-            case IDM_FILE_NEW:          tip = L"新建下载任务 (Ctrl+N)"; break;
-            case IDM_TASK_START:        tip = L"开始或断点续传当前选中任务"; break;
-            case IDM_TASK_PAUSE:        tip = L"暂停当前选中任务"; break;
-            case IDM_TASK_PAUSE_ALL:    tip = L"暂停所有进行中的任务"; break;
-            case IDM_TASK_DELETE:       tip = L"从列表移除当前任务 (Del)"; break;
-            case IDM_TASK_OPEN_DIR:     tip = L"打开任务所在本地目录"; break;
-            case IDM_VIEW_BASKET:       tip = L"显示 / 隐藏桌面悬浮蚂蚁篮"; break;
-            case IDM_VIEW_THEME_TOGGLE: tip = ant_theme_is_dark() ? L"切换为浅色风格 (Ctrl+T)" : L"切换为深色风格 (Ctrl+T)"; break;
-            case IDM_VIEW_MENU_POPUP:   tip = L"主菜单与偏好设置"; break;
-        }
+        const wchar_t *tip = tb_btn_tooltip(g_tb_btns[i].id);
         if (!tip) continue;
         TTTOOLINFOW ti;
         memset(&ti, 0, sizeof(ti));
@@ -269,52 +286,58 @@ static void show_app_popup_menu(HWND hwnd, HWND hwndBtn) {
     bool running = has_sel && (sel->status == TASK_DOWNLOADING || sel->status == TASK_PROBING || sel->status == TASK_QUEUED);
     bool done = has_sel && (sel->status == TASK_COMPLETED);
 
-    AppendMenuW(hMenu, MF_STRING, IDM_FILE_NEW, L"新建下载任务...\tCtrl+N");
+    AppendMenuW(hMenu, MF_STRING, IDM_FILE_NEW, ant_tr(STR_MENU_NEW_TASK_ACCEL));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
 
     HMENU hCurTask = CreatePopupMenu();
     AppendMenuW(hCurTask, MF_STRING | ((!has_sel || running || done) ? MF_GRAYED : 0),
-                IDM_TASK_START, L"开始 / 断点续传");
+                IDM_TASK_START, ant_tr(STR_MENU_START_RESUME));
     AppendMenuW(hCurTask, MF_STRING | ((!has_sel || !running) ? MF_GRAYED : 0),
-                IDM_TASK_PAUSE, L"暂停下载");
+                IDM_TASK_PAUSE, ant_tr(STR_MENU_PAUSE));
     AppendMenuW(hCurTask, MF_STRING | (!has_sel ? MF_GRAYED : 0),
-                IDM_TASK_RESTART, L"重新下载");
+                IDM_TASK_RESTART, ant_tr(STR_MENU_RESTART));
     AppendMenuW(hCurTask, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hCurTask, MF_STRING | (!done ? MF_GRAYED : 0),
-                IDM_TASK_OPEN_FILE, L"打开已下载文件");
+                IDM_TASK_OPEN_FILE, ant_tr(STR_MENU_OPEN_DONE_FILE));
     AppendMenuW(hCurTask, MF_STRING | (!has_sel ? MF_GRAYED : 0),
-                IDM_TASK_OPEN_DIR, L"打开所在文件夹");
+                IDM_TASK_OPEN_DIR, ant_tr(STR_MENU_OPEN_FOLDER));
     AppendMenuW(hCurTask, MF_STRING | (!has_sel ? MF_GRAYED : 0),
-                IDM_TASK_COPY_URL, L"复制下载链接");
+                IDM_TASK_COPY_URL, ant_tr(STR_MENU_COPY_URL));
     AppendMenuW(hCurTask, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hCurTask, MF_STRING | (!has_sel ? MF_GRAYED : 0),
-                IDM_TASK_DELETE, L"移除任务\tDel");
+                IDM_TASK_DELETE, ant_tr(STR_MENU_REMOVE_TASK_ACCEL));
     AppendMenuW(hCurTask, MF_STRING | (!has_sel ? MF_GRAYED : 0),
-                IDM_TASK_DELETE_FILE, L"删除任务及本地文件");
-    AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hCurTask, L"当前选中任务");
+                IDM_TASK_DELETE_FILE, ant_tr(STR_MENU_DELETE_WITH_FILE));
+    AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hCurTask, ant_tr(STR_MENU_CUR_TASK));
 
-    AppendMenuW(hMenu, MF_STRING, IDM_TASK_START_ALL, L"全部开始");
-    AppendMenuW(hMenu, MF_STRING, IDM_TASK_PAUSE_ALL, L"全部暂停");
+    AppendMenuW(hMenu, MF_STRING, IDM_TASK_START_ALL, ant_tr(STR_MENU_START_ALL));
+    AppendMenuW(hMenu, MF_STRING, IDM_TASK_PAUSE_ALL, ant_tr(STR_MENU_PAUSE_ALL));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
 
     HMENU hView = CreatePopupMenu();
     bool dark = ant_theme_is_dark();
-    AppendMenuW(hView, MF_STRING | (!dark ? MF_CHECKED : 0), IDM_VIEW_THEME_LIGHT, L"经典浅色风格 (NetAnts)");
-    AppendMenuW(hView, MF_STRING | (dark ? MF_CHECKED : 0),  IDM_VIEW_THEME_DARK,  L"深色现代扁平风格");
-    AppendMenuW(hView, MF_STRING, IDM_VIEW_THEME_TOGGLE, L"一键切换主题\tCtrl+T");
+    AppendMenuW(hView, MF_STRING | (!dark ? MF_CHECKED : 0), IDM_VIEW_THEME_LIGHT, ant_tr(STR_MENU_THEME_LIGHT));
+    AppendMenuW(hView, MF_STRING | (dark ? MF_CHECKED : 0),  IDM_VIEW_THEME_DARK,  ant_tr(STR_MENU_THEME_DARK));
+    AppendMenuW(hView, MF_STRING, IDM_VIEW_THEME_TOGGLE, ant_tr(STR_MENU_THEME_TOGGLE_ACCEL));
     AppendMenuW(hView, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hView, MF_STRING | (g_app.basket_visible ? MF_CHECKED : 0), IDM_VIEW_BASKET, L"显示悬浮蚂蚁篮");
-    AppendMenuW(hView, MF_STRING | (g_app.basket_topmost ? MF_CHECKED : 0), IDM_VIEW_TOPMOST_BASKET, L"悬浮蚂蚁篮始终置顶");
-    AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hView, L"视图与主题");
+    AppendMenuW(hView, MF_STRING | (g_app.basket_visible ? MF_CHECKED : 0), IDM_VIEW_BASKET, ant_tr(STR_MENU_SHOW_BASKET));
+    AppendMenuW(hView, MF_STRING | (g_app.basket_topmost ? MF_CHECKED : 0), IDM_VIEW_TOPMOST_BASKET, ant_tr(STR_MENU_BASKET_TOPMOST));
+    AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hView, ant_tr(STR_MENU_VIEW_THEME));
+
+    HMENU hLang = CreatePopupMenu();
+    AntLang cur_lang = ant_i18n_get_lang();
+    AppendMenuW(hLang, MF_STRING | (cur_lang == ANT_LANG_ZH_CN ? MF_CHECKED : 0), IDM_VIEW_LANG_ZH, ant_tr(STR_MENU_LANG_ZH));
+    AppendMenuW(hLang, MF_STRING | (cur_lang == ANT_LANG_EN_US ? MF_CHECKED : 0), IDM_VIEW_LANG_EN, ant_tr(STR_MENU_LANG_EN));
+    AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hLang, ant_tr(STR_MENU_LANGUAGE));
 
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hMenu, MF_STRING | (g_app.clipboard_monitor ? MF_CHECKED : 0),
-                IDM_TOOLS_CLIPBOARD_MONITOR, L"监控剪贴板自动捕获下载");
-    AppendMenuW(hMenu, MF_STRING, IDM_TOOLS_SETTINGS, L"偏好设置...\tCtrl+,");
+                IDM_TOOLS_CLIPBOARD_MONITOR, ant_tr(STR_MENU_CLIPBOARD_MONITOR));
+    AppendMenuW(hMenu, MF_STRING, IDM_TOOLS_SETTINGS, ant_tr(STR_MENU_SETTINGS_ACCEL));
 
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hMenu, MF_STRING, IDM_HELP_ABOUT, L"关于 AntDownloadManager...");
-    AppendMenuW(hMenu, MF_STRING, IDM_FILE_EXIT, L"退出程序");
+    AppendMenuW(hMenu, MF_STRING, IDM_HELP_ABOUT, ant_tr(STR_MENU_ABOUT));
+    AppendMenuW(hMenu, MF_STRING, IDM_FILE_EXIT, ant_tr(STR_MENU_EXIT));
 
     RECT br;
     GetWindowRect(hwndBtn, &br);
@@ -353,11 +376,14 @@ static void switch_detail_tab(HWND hwnd, MainWinState *st, int tab_idx) {
     InvalidateRect(hwnd, &st->tabbar_rc, FALSE);
 }
 
+static void layout_main_window(HWND hwnd, MainWinState *st);
+static void refresh_all_views(HWND hwnd, MainWinState *st, bool force_log);
+
 static void apply_theme_to_all(HWND hwnd, MainWinState *st) {
     ant_theme_apply_titlebar(hwnd, ant_theme_is_dark());
     ant_task_list_apply_theme(st->hwndTaskList);
     ant_log_panel_apply_theme(st->hwndLogPanel);
-    update_theme_tooltip(st);
+    update_all_tooltips(st);
 
     for (int i = 0; i < TB_BTN_COUNT; i++) {
         if (st->hwndBtns[i]) InvalidateRect(st->hwndBtns[i], NULL, TRUE);
@@ -367,6 +393,26 @@ static void apply_theme_to_all(HWND hwnd, MainWinState *st) {
     InvalidateRect(st->hwndThreadView, NULL, TRUE);
     InvalidateRect(st->hwndSpeedGraph, NULL, TRUE);
     if (g_app.hwndBasket) InvalidateRect(g_app.hwndBasket, NULL, TRUE);
+    RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+}
+
+static void apply_language_to_all(HWND hwnd, MainWinState *st) {
+    SetWindowTextW(hwnd, ant_tr(STR_APP_TITLE));
+    for (int i = 0; i < TB_BTN_COUNT; i++) {
+        if (st->hwndBtns[i]) {
+            SetWindowTextW(st->hwndBtns[i], tb_btn_label(&g_tb_btns[i]));
+            InvalidateRect(st->hwndBtns[i], NULL, TRUE);
+        }
+    }
+    update_all_tooltips(st);
+    ant_log_panel_refresh_language(st->hwndLogPanel);
+    if (g_app.hwndBasket) {
+        SetWindowTextW(g_app.hwndBasket, ant_tr(STR_BASKET_WIN_TITLE));
+        InvalidateRect(g_app.hwndBasket, NULL, TRUE);
+    }
+    layout_main_window(hwnd, st);
+    st->tick_counter = 0;
+    refresh_all_views(hwnd, st, true);
     RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
 }
 
@@ -380,15 +426,17 @@ static void layout_main_window(HWND hwnd, MainWinState *st) {
     int rx_btn = w - 12;
     for (int i = 0; i < TB_BTN_COUNT; i++) {
         if (!g_tb_btns[i].right_align) {
-            MoveWindow(st->hwndBtns[i], lx, 9, g_tb_btns[i].width, 30, TRUE);
-            lx += g_tb_btns[i].width + 6;
+            int bw = tb_btn_width(&g_tb_btns[i]);
+            MoveWindow(st->hwndBtns[i], lx, 9, bw, 30, TRUE);
+            lx += bw + 6;
         }
     }
     for (int i = TB_BTN_COUNT - 1; i >= 0; i--) {
         if (g_tb_btns[i].right_align) {
-            rx_btn -= g_tb_btns[i].width;
+            int bw = tb_btn_width(&g_tb_btns[i]);
+            rx_btn -= bw;
             if (rx_btn < lx + 8) rx_btn = lx + 8;
-            MoveWindow(st->hwndBtns[i], rx_btn, 9, g_tb_btns[i].width, 30, TRUE);
+            MoveWindow(st->hwndBtns[i], rx_btn, 9, bw, 30, TRUE);
             rx_btn -= 6;
         }
     }
@@ -416,7 +464,7 @@ static void layout_main_window(HWND hwnd, MainWinState *st) {
     int tab_top = st->split_y + SPLITTER_H;
     SetRect(&st->tabbar_rc, rx, tab_top, rx + rw, tab_top + TABBAR_H);
 
-    int tab_w = 104;
+    int tab_w = (ant_i18n_get_lang() == ANT_LANG_EN_US) ? 114 : 104;
     for (int i = 0; i < 4; i++) {
         SetRect(&st->tab_rects[i], rx + i * tab_w, tab_top, rx + (i + 1) * tab_w, tab_top + TABBAR_H);
     }
@@ -471,8 +519,11 @@ static void paint_main_chrome(HWND hwnd, MainWinState *st) {
     ant_gfx_draw_line(memDC, (float)(gx - 22), (float)sp_mid, (float)(gx + 22), (float)sp_mid, c->border, 2.0f);
 
     /* Detail Underline Tab Strip */
-    static const wchar_t *tab_titles[4] = {
-        L"蚂蚁区块图", L"单线程进度", L"速度曲线", L"线程日志"
+    const wchar_t *tab_titles[4] = {
+        ant_tr(STR_TAB_BLOCK_MAP),
+        ant_tr(STR_TAB_THREAD_VIEW),
+        ant_tr(STR_TAB_SPEED_GRAPH),
+        ant_tr(STR_TAB_LOG_PANEL)
     };
     MoveToEx(memDC, st->tabbar_rc.left, st->tabbar_rc.bottom - 1, NULL);
     LineTo(memDC, st->tabbar_rc.right, st->tabbar_rc.bottom - 1);
@@ -545,9 +596,9 @@ static void refresh_all_views(HWND hwnd, MainWinState *st, bool force_log) {
         if (st->active_tab == 3 || force_log) {
             ant_log_panel_refresh(st->hwndLogPanel, sel, force_log);
         }
-        swprintf(st->sb_text[2], 128, L"已选: %ls | 线程 %d/%d | %ls",
+        swprintf(st->sb_text[2], 128, ant_tr(STR_SB_SELECTED_TASK),
                  snap.filename, snap.active_threads, snap.configured_threads,
-                 snap.supports_range ? L"支持断点续传" : L"单流模式");
+                 snap.supports_range ? ant_tr(STR_SB_RANGE_SUPPORTED) : ant_tr(STR_SB_SINGLE_STREAM));
     } else {
         ant_block_map_set_snapshot(st->hwndBlockMap, NULL, false);
         ant_thread_view_set_snapshot(st->hwndThreadView, NULL, false);
@@ -555,7 +606,7 @@ static void refresh_all_views(HWND hwnd, MainWinState *st, bool force_log) {
         if (st->active_tab == 3 || force_log) {
             ant_log_panel_refresh(st->hwndLogPanel, NULL, force_log);
         }
-        ant_wstrcpy(st->sb_text[2], 128, L"未选中任务");
+        ant_wstrcpy(st->sb_text[2], 128, ant_tr(STR_SB_NO_SELECTION));
     }
 
     double total_bps = 0.0, avg_prog = 0.0;
@@ -564,16 +615,16 @@ static void refresh_all_views(HWND hwnd, MainWinState *st, bool force_log) {
 
     wchar_t spd[32];
     ant_format_speed(total_bps, spd, 32);
-    swprintf(st->sb_text[0], 128, L"全局速度: %ls", spd);
-    swprintf(st->sb_text[1], 128, L"活动: %d/%d | 剪贴板监控: %ls",
-             active_cnt, g_app.task_count, g_app.clipboard_monitor ? L"开" : L"关");
+    swprintf(st->sb_text[0], 128, ant_tr(STR_SB_GLOBAL_SPEED), spd);
+    swprintf(st->sb_text[1], 128, ant_tr(STR_SB_ACTIVE_CLIP),
+             active_cnt, g_app.task_count, g_app.clipboard_monitor ? ant_tr(STR_SB_ON) : ant_tr(STR_SB_OFF));
 
     if ((st->tick_counter % 10) == 0) {
         ULARGE_INTEGER avail = {0};
         if (GetDiskFreeSpaceExW(g_app.last_save_dir, &avail, NULL, NULL)) {
             wchar_t fs[32];
             ant_format_bytes(avail.QuadPart, fs, 32);
-            swprintf(st->sb_text[3], 128, L"磁盘可用: %ls", fs);
+            swprintf(st->sb_text[3], 128, ant_tr(STR_SB_DISK_FREE), fs);
         }
         ant_tray_update_tip(hwnd, total_bps, active_cnt);
     }
@@ -598,7 +649,7 @@ static void open_new_task_flow_ex(HWND hwnd, MainWinState *st, const wchar_t *pr
             g_app.selected_task_id = t->id;
             refresh_all_views(hwnd, st, true);
         } else {
-            MessageBoxW(hwnd, L"无法创建更多任务（已达上限）。", L"错误", MB_ICONERROR);
+            MessageBoxW(hwnd, ant_tr(STR_ERR_MAX_TASKS), ant_tr(STR_ERR_TITLE), MB_ICONERROR);
         }
     }
 }
@@ -664,18 +715,18 @@ static void show_task_context_menu(HWND hwnd, AntTask *t) {
 
     bool running = (t->status == TASK_DOWNLOADING || t->status == TASK_PROBING || t->status == TASK_QUEUED);
     AppendMenuW(hMenu, MF_STRING | (running || t->status == TASK_COMPLETED ? MF_GRAYED : 0),
-                IDM_TASK_START, L"开始 / 断点续传");
+                IDM_TASK_START, ant_tr(STR_MENU_START_RESUME));
     AppendMenuW(hMenu, MF_STRING | (!running ? MF_GRAYED : 0),
-                IDM_TASK_PAUSE, L"暂停下载");
-    AppendMenuW(hMenu, MF_STRING, IDM_TASK_RESTART, L"重新下载");
+                IDM_TASK_PAUSE, ant_tr(STR_MENU_PAUSE));
+    AppendMenuW(hMenu, MF_STRING, IDM_TASK_RESTART, ant_tr(STR_MENU_RESTART));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hMenu, MF_STRING | (t->status != TASK_COMPLETED ? MF_GRAYED : 0),
-                IDM_TASK_OPEN_FILE, L"打开文件");
-    AppendMenuW(hMenu, MF_STRING, IDM_TASK_OPEN_DIR, L"打开所在文件夹");
-    AppendMenuW(hMenu, MF_STRING, IDM_TASK_COPY_URL, L"复制下载链接");
+                IDM_TASK_OPEN_FILE, ant_tr(STR_MENU_OPEN_FILE));
+    AppendMenuW(hMenu, MF_STRING, IDM_TASK_OPEN_DIR, ant_tr(STR_MENU_OPEN_FOLDER));
+    AppendMenuW(hMenu, MF_STRING, IDM_TASK_COPY_URL, ant_tr(STR_MENU_COPY_URL));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hMenu, MF_STRING, IDM_TASK_DELETE, L"移除任务");
-    AppendMenuW(hMenu, MF_STRING, IDM_TASK_DELETE_FILE, L"删除任务及本地文件");
+    AppendMenuW(hMenu, MF_STRING, IDM_TASK_DELETE, ant_tr(STR_MENU_REMOVE_TASK));
+    AppendMenuW(hMenu, MF_STRING, IDM_TASK_DELETE_FILE, ant_tr(STR_MENU_DELETE_WITH_FILE));
 
     POINT pt;
     GetCursorPos(&pt);
@@ -723,9 +774,9 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             HINSTANCE hi = g_app.hInstance;
 
             for (int i = 0; i < TB_BTN_COUNT; i++) {
-                st->hwndBtns[i] = CreateWindowExW(0, L"BUTTON", g_tb_btns[i].label,
+                st->hwndBtns[i] = CreateWindowExW(0, L"BUTTON", tb_btn_label(&g_tb_btns[i]),
                                                   WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-                                                  0, 0, g_tb_btns[i].width, 30,
+                                                  0, 0, tb_btn_width(&g_tb_btns[i]), 30,
                                                   hwnd, (HMENU)(INT_PTR)g_tb_btns[i].id, hi, NULL);
                 SetWindowSubclass(st->hwndBtns[i], tb_btn_hover_proc, 1, 0);
             }
@@ -902,8 +953,8 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             ant_storage_save_task_list(g_app.tasks, g_app.task_count);
             if (wParam == ANT_EVT_COMPLETED && t) {
                 wchar_t msg_txt[320];
-                swprintf(msg_txt, 320, L"%ls 已下载完成！", t->filename);
-                ant_tray_notify(hwnd, L"网络蚂蚁 - 下载完成", msg_txt, NIIF_INFO);
+                swprintf(msg_txt, 320, ant_tr(STR_NOTIFY_DONE_MSG), t->filename);
+                ant_tray_notify(hwnd, ant_tr(STR_NOTIFY_DONE_TITLE), msg_txt, NIIF_INFO);
             }
             refresh_all_views(hwnd, st, true);
             return 0;
@@ -989,8 +1040,8 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 case IDM_TASK_DELETE_FILE:
                     if (sel) {
                         wchar_t q[384];
-                        swprintf(q, 384, L"确定删除任务「%ls」并同时删除本地磁盘文件吗？", sel->filename);
-                        if (MessageBoxW(hwnd, q, L"确认删除", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+                        swprintf(q, 384, ant_tr(STR_CONFIRM_DEL_MSG), sel->filename);
+                        if (MessageBoxW(hwnd, q, ant_tr(STR_CONFIRM_DEL_TITLE), MB_YESNO | MB_ICONQUESTION) == IDYES) {
                             ant_app_remove_task(sel->id, true);
                             refresh_all_views(hwnd, st, true);
                         }
@@ -1027,6 +1078,16 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                     ant_theme_set_mode(ant_theme_is_dark() ? THEME_LIGHT : THEME_DARK);
                     apply_theme_to_all(hwnd, st);
                     break;
+                case IDM_VIEW_LANG_ZH:
+                    ant_i18n_set_lang(ANT_LANG_ZH_CN);
+                    ant_app_save_settings();
+                    apply_language_to_all(hwnd, st);
+                    break;
+                case IDM_VIEW_LANG_EN:
+                    ant_i18n_set_lang(ANT_LANG_EN_US);
+                    ant_app_save_settings();
+                    apply_language_to_all(hwnd, st);
+                    break;
                 case IDM_VIEW_MENU_POPUP:
                     for (int i = 0; i < TB_BTN_COUNT; i++) {
                         if (g_tb_btns[i].id == IDM_VIEW_MENU_POPUP) {
@@ -1061,10 +1122,7 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                         if (saved) {
                             ant_basket_set_visible(g_app.hwndBasket, g_app.basket_visible);
                             ant_basket_set_topmost(g_app.hwndBasket, g_app.basket_topmost);
-                            for (int i = 0; i < TB_BTN_COUNT; i++) {
-                                if (g_tb_btns[i].id == IDM_VIEW_BASKET) InvalidateRect(st->hwndBtns[i], NULL, FALSE);
-                            }
-                            refresh_all_views(hwnd, st, false);
+                            apply_language_to_all(hwnd, st);
                         }
                     }
                     break;
@@ -1073,14 +1131,12 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                     SetForegroundWindow(hwnd);
                     break;
                 case IDM_HELP_ABOUT:
-                    MessageBoxW(hwnd,
-                                L"AntDownloadManager (仿网络蚂蚁多线程下载器) v1.3\n\n"
-                                L"• 纯 C (C11) + 原生 Win32 API + GDI+ 抗锯齿矢量渲染\n"
-                                L"• 支持 1~16 线程 HTTP/HTTPS 断点续传与动态分片窃取\n"
-                                L"• 支持智能剪贴板监控，发现可下载文件自动弹出新建任务\n"
-                                L"• 支持「经典浅色 NetAnts」与「深色现代扁平」一键切换 (Ctrl+T)\n"
-                                L"• 专业启动画面、高清蚂蚁图标、蚂蚁区块图与悬浮蚂蚁篮",
-                                L"关于网络蚂蚁", MB_OK | MB_ICONINFORMATION);
+                    if (!st->modal_open) {
+                        st->modal_open = true;
+                        ant_show_about_dialog(hwnd);
+                        st->modal_open = false;
+                        st->last_clip_seq = GetClipboardSequenceNumber();
+                    }
                     break;
             }
             return 0;
@@ -1092,8 +1148,8 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 ant_app_get_global_stats(&bps, &active, NULL);
                 if (active > 0) {
                     ShowWindow(hwnd, SW_HIDE);
-                    ant_tray_notify(hwnd, L"网络蚂蚁仍在后台下载",
-                                    L"程序已最小化到系统托盘，双击托盘图标或蚂蚁篮可恢复主窗口。",
+                    ant_tray_notify(hwnd, ant_tr(STR_NOTIFY_BG_TITLE),
+                                    ant_tr(STR_NOTIFY_BG_MSG),
                                     NIIF_INFO);
                     return 0;
                 }
@@ -1149,7 +1205,7 @@ HWND ant_main_window_create(HINSTANCE hInst) {
     if (y < 20) y = 20;
 
     /* No legacy white Win32 menu bar; menu lives cleanly in the dark/light toolbar */
-    return CreateWindowExW(0, ANT_MAIN_WND_CLASS, ANT_APP_NAME,
+    return CreateWindowExW(0, ANT_MAIN_WND_CLASS, ant_tr(STR_APP_TITLE),
                            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                            x, y, w, h, NULL, NULL, hInst, NULL);
 }

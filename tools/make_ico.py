@@ -16,13 +16,32 @@ from collections import deque
 from PIL import Image, ImageFilter
 
 
+def has_transparent_corners(img: Image.Image) -> bool:
+    """Return True if the image already has transparent exterior corners."""
+    if img.mode != "RGBA":
+        return False
+    w, h = img.size
+    if w < 4 or h < 4:
+        return False
+    px = img.load()
+    corners = [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)]
+    return all(px[x, y][3] < 16 for x, y in corners)
+
+
 def remove_white_bg_and_crop(img: Image.Image) -> Image.Image:
-    """Cleanly isolate the dark squircle icon from a white backdrop with anti-aliased edges."""
+    """Cleanly isolate a squircle icon from a pure white backdrop with anti-aliased edges.
+    Preserves bright interior highlights and works for both dark and bright icon designs."""
     rgba = img.convert("RGBA")
+    master_size = 512
+    if has_transparent_corners(rgba):
+        if rgba.size == (master_size, master_size):
+            return rgba
+        return rgba.resize((master_size, master_size), Image.Resampling.LANCZOS)
+
     w, h = rgba.size
     px = rgba.load()
 
-    # Flood-fill from corners to find exterior white/near-white background pixels
+    # Flood-fill from corners to find exterior white/near-white background pixels only
     visited = bytearray(w * h)
     q = deque()
     for sx, sy in [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)]:
@@ -35,7 +54,7 @@ def remove_white_bg_and_crop(img: Image.Image) -> Image.Image:
         # High luminance and low chroma (white / light gray jpeg fringe)
         mn = min(r, g, b)
         mx = max(r, g, b)
-        return mn >= 205 and (mx - mn) <= 35
+        return mn >= 220 and (mx - mn) <= 28
 
     bg_mask = bytearray(w * h)
     while q:
@@ -65,67 +84,26 @@ def remove_white_bg_and_crop(img: Image.Image) -> Image.Image:
     if max_x <= min_x or max_y <= min_y:
         raise RuntimeError("Could not detect icon foreground bounds.")
 
-    # Crop tightly to the exact dark squircle interior (inset by 4px on each edge to eliminate
-    # any aspect-ratio white sliver or JPEG white halo), then apply a 4x SSAA squircle mask.
-    inset_x = 5
-    inset_y = 5
-    crop_box = (
-        min_x + inset_x,
-        min_y + inset_y,
-        max_x - inset_x + 1,
-        max_y - inset_y + 1,
-    )
-    cropped = rgba.crop(crop_box)
+    # Build crisp alpha mask from exterior flood-fill, erode slightly to strip white JPEG fringe,
+    # then softly blur for smooth anti-aliased squircle edges without touching interior highlights.
+    mask = Image.new("L", (w, h), 255)
+    mpx = mask.load()
+    for y in range(h):
+        row_off = y * w
+        for x in range(w):
+            if bg_mask[row_off + x]:
+                mpx[x, y] = 0
 
-    # Upscale/resize to 512x512 master with high-quality Lanczos
-    master_size = 512
+    mask = mask.filter(ImageFilter.MinFilter(5)).filter(ImageFilter.GaussianBlur(radius=0.8))
+
+    crop_box = (min_x, min_y, max_x + 1, max_y + 1)
+    cropped_rgb = rgba.crop(crop_box)
+    cropped_mask = mask.crop(crop_box)
+    cropped_rgb.putalpha(cropped_mask)
+
     pad = 16
     inner = master_size - pad * 2
-    scaled = cropped.resize((inner, inner), Image.Resampling.LANCZOS)
-
-    # Build ultra-smooth 4x supersampled rounded-rectangle alpha mask (r = 22% of inner)
-    ss = 4
-    mw = inner * ss
-    rad = inner * 0.225 * ss
-    mask_hi = Image.new("L", (mw, mw), 0)
-    mpx = mask_hi.load()
-    c0 = rad
-    c1 = mw - rad
-    r2 = rad * rad
-    for y in range(mw):
-        dy = 0.0
-        if y < c0:
-            dy = c0 - (y + 0.5)
-        elif y >= c1:
-            dy = (y + 0.5) - c1
-        dy2 = dy * dy
-        for x in range(mw):
-            if dy == 0.0:
-                mpx[x, y] = 255
-            else:
-                dx = 0.0
-                if x < c0:
-                    dx = c0 - (x + 0.5)
-                elif x >= c1:
-                    dx = (x + 0.5) - c1
-                if dx == 0.0 or (dx * dx + dy2 <= r2):
-                    mpx[x, y] = 255
-
-    alpha_mask = mask_hi.resize((inner, inner), Image.Resampling.BOX)
-
-    # Also zero out any remaining high-luminance white corner bleed near outer perimeter
-    spx = scaled.load()
-    ampx = alpha_mask.load()
-    for y in range(inner):
-        for x in range(inner):
-            a = ampx[x, y]
-            r, g, b, _ = spx[x, y]
-            if a > 0 and min(r, g, b) > 160 and (max(r, g, b) - min(r, g, b)) < 35:
-                # Only strip neutral white/light-gray pixels near the corners
-                dist_edge = min(x, y, inner - 1 - x, inner - 1 - y)
-                if dist_edge < 32:
-                    a = 0
-            spx[x, y] = (r, g, b, a)
+    scaled = cropped_rgb.resize((inner, inner), Image.Resampling.LANCZOS)
 
     canvas = Image.new("RGBA", (master_size, master_size), (0, 0, 0, 0))
     canvas.paste(scaled, (pad, pad), scaled)

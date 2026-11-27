@@ -3,6 +3,7 @@
 #include "ui/gfx.h"
 #include "app.h"
 #include "util/url_parser.h"
+#include "util/i18n.h"
 
 #define TL_HDR_H  32
 #define TL_ROW_H  40
@@ -105,12 +106,12 @@ static void paint_task_list(HWND hwnd, TaskListState *st) {
 
     /* Responsive column layout (never overflows horizontally -> zero ugly h-scrollbar!) */
     int pad_r = (st->count * TL_ROW_H > h - TL_HDR_H) ? 10 : 4;
-    int cw_stat = 50;
+    int cw_stat = 54;
     int cw_size = 86;
     int cw_prog = 166;
     int cw_spd  = 92;
     int cw_eta  = 78;
-    int cw_thr  = 60;
+    int cw_thr  = 64;
     int cw_name = w - (cw_stat + cw_size + cw_prog + cw_spd + cw_eta + cw_thr + pad_r + 8);
     if (cw_name < 140) cw_name = 140;
 
@@ -132,7 +133,7 @@ static void paint_task_list(HWND hwnd, TaskListState *st) {
         HGDIOBJ of = SelectObject(memDC, g_app.hFontUI);
         SetTextColor(memDC, c->text_muted);
         RECT er = { 0, TL_HDR_H, w, h };
-        DrawTextW(memDC, L"暂无下载任务，点击左上角「+ 新建下载」或拖入链接到悬浮蚂蚁篮。", -1,
+        DrawTextW(memDC, ant_tr(STR_TL_EMPTY), -1,
                   &er, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         SelectObject(memDC, of);
     } else {
@@ -180,7 +181,7 @@ static void paint_task_list(HWND hwnd, TaskListState *st) {
             SetTextColor(memDC, c->text_secondary);
             wchar_t s_tot[32];
             if (s->total_size > 0) ant_format_bytes(s->total_size, s_tot, 32);
-            else ant_wstrcpy(s_tot, 32, L"未知");
+            else ant_wstrcpy(s_tot, 32, ant_tr(STR_TL_UNKNOWN));
             RECT r2 = { x2, y, x3 - 8, y + TL_ROW_H };
             DrawTextW(memDC, s_tot, -1, &r2, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 
@@ -209,7 +210,7 @@ static void paint_task_list(HWND hwnd, TaskListState *st) {
 
             wchar_t s_pct[32];
             if (s->total_size > 0 || s->status == TASK_COMPLETED) swprintf(s_pct, 32, L"%.1f%%", pct);
-            else ant_wstrcpy(s_pct, 32, L"下载中...");
+            else ant_wstrcpy(s_pct, 32, ant_tr(STR_TL_DOWNLOADING_ELLIPSIS));
             SetTextColor(memDC, (dark || pct > 52.0) ? RGB(255, 255, 255) : c->text_primary);
             DrawTextW(memDC, s_pct, -1, &bar, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
@@ -222,9 +223,9 @@ static void paint_task_list(HWND hwnd, TaskListState *st) {
 
             /* Col 5: ETA / Status text */
             wchar_t s_eta[32];
-            if (s->status == TASK_COMPLETED) ant_wstrcpy(s_eta, 32, L"已完成");
-            else if (s->status == TASK_ERROR) ant_wstrcpy(s_eta, 32, L"出错");
-            else if (s->status == TASK_PAUSED) ant_wstrcpy(s_eta, 32, L"已暂停");
+            if (s->status == TASK_COMPLETED) ant_wstrcpy(s_eta, 32, ant_tr(STR_TL_DONE));
+            else if (s->status == TASK_ERROR) ant_wstrcpy(s_eta, 32, ant_tr(STR_TL_ERROR));
+            else if (s->status == TASK_PAUSED) ant_wstrcpy(s_eta, 32, ant_tr(STR_TL_PAUSED));
             else ant_format_eta(s->eta_seconds, s_eta, 32);
             SetTextColor(memDC, (s->status == TASK_COMPLETED) ? c->status_ok :
                                 (s->status == TASK_ERROR ? c->status_error : c->text_secondary));
@@ -280,13 +281,13 @@ static void paint_task_list(HWND hwnd, TaskListState *st) {
     RECT h4 = { x4,     0, x5 - 8,   TL_HDR_H };
     RECT h5 = { x5,     0, x6,       TL_HDR_H };
     RECT h6 = { x6,     0, w - pad_r, TL_HDR_H };
-    DrawTextW(memDC, L"状态",     -1, &h0, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    DrawTextW(memDC, L"文件名",   -1, &h1, DT_LEFT   | DT_VCENTER | DT_SINGLELINE);
-    DrawTextW(memDC, L"总大小",   -1, &h2, DT_RIGHT  | DT_VCENTER | DT_SINGLELINE);
-    DrawTextW(memDC, L"进度",     -1, &h3, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    DrawTextW(memDC, L"速度",     -1, &h4, DT_RIGHT  | DT_VCENTER | DT_SINGLELINE);
-    DrawTextW(memDC, L"剩余时间", -1, &h5, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    DrawTextW(memDC, L"线程",     -1, &h6, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(memDC, ant_tr(STR_TL_COL_STATUS),   -1, &h0, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(memDC, ant_tr(STR_TL_COL_FILENAME), -1, &h1, DT_LEFT   | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(memDC, ant_tr(STR_TL_COL_SIZE),     -1, &h2, DT_RIGHT  | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(memDC, ant_tr(STR_TL_COL_PROGRESS), -1, &h3, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(memDC, ant_tr(STR_TL_COL_SPEED),    -1, &h4, DT_RIGHT  | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(memDC, ant_tr(STR_TL_COL_ETA),      -1, &h5, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(memDC, ant_tr(STR_TL_COL_THREADS),  -1, &h6, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     SelectObject(memDC, of);
 
     /* Re-stroke rounded outer card border cleanly on top */

@@ -3,6 +3,7 @@
 #include "ui/gfx.h"
 #include "app.h"
 #include "util/url_parser.h"
+#include "util/i18n.h"
 
 typedef struct {
     AntTaskSnapshot snap;
@@ -149,16 +150,16 @@ static void paint_block_map(HWND hwnd, BlockMapState *st) {
     SetTextColor(memDC, c->text_secondary);
 
     int lx = 16;
-    draw_legend_item(memDC, &lx, 9, c->progress_done, c->progress_done_border, dark, L"已完成");
-    draw_legend_item(memDC, &lx, 9, c->accent, c->accent, dark, L"蚂蚁下载中(按线程着色)");
-    draw_legend_item(memDC, &lx, 9, c->progress_track, c->border, dark, L"未下载");
-    draw_legend_item(memDC, &lx, 9, c->status_error, c->status_error, dark, L"重试/出错");
+    draw_legend_item(memDC, &lx, 9, c->progress_done, c->progress_done_border, dark, ant_tr(STR_BM_LEGEND_DONE));
+    draw_legend_item(memDC, &lx, 9, c->accent, c->accent, dark, ant_tr(STR_BM_LEGEND_ACTIVE));
+    draw_legend_item(memDC, &lx, 9, c->progress_track, c->border, dark, ant_tr(STR_BM_LEGEND_PENDING));
+    draw_legend_item(memDC, &lx, 9, c->status_error, c->status_error, dark, ant_tr(STR_BM_LEGEND_ERROR));
 
     if (!st->has_task) {
         SelectObject(memDC, g_app.hFontUI);
         SetTextColor(memDC, c->text_muted);
         RECT msgRc = { 0, 36, w, h };
-        DrawTextW(memDC, L"请在上方任务列表中选择一个下载任务，或点击「+ 新建下载」开始。", -1,
+        DrawTextW(memDC, ant_tr(STR_BM_EMPTY), -1,
                   &msgRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     } else {
         wchar_t s_done[48], s_tot[48], info[192];
@@ -167,10 +168,10 @@ static void paint_block_map(HWND hwnd, BlockMapState *st) {
             ant_format_bytes(st->snap.total_size, s_tot, 48);
             double pct = (double)st->snap.downloaded_bytes * 100.0 / (double)st->snap.total_size;
             if (pct > 100.0) pct = 100.0;
-            swprintf(info, 192, L"分片: %d  ·  %ls / %ls (%.1f%%)",
+            swprintf(info, 192, ant_tr(STR_BM_INFO_SEGMENTS),
                      st->snap.segment_count, s_done, s_tot, pct);
         } else {
-            swprintf(info, 192, L"单流模式  ·  已下载 %ls", s_done);
+            swprintf(info, 192, ant_tr(STR_BM_INFO_SINGLE), s_done);
         }
         RECT infoRc = { lx + 8, 9, w - 16, 29 };
         if (infoRc.right > infoRc.left + 40) {
@@ -184,8 +185,8 @@ static void paint_block_map(HWND hwnd, BlockMapState *st) {
             SetTextColor(memDC, c->text_muted);
             RECT msgRc = { 16, 40, w - 16, h - 12 };
             const wchar_t *msg = (st->snap.status == TASK_PROBING)
-                ? L"正在连接服务器探测文件大小与断点续传支持..."
-                : L"该任务暂无文件大小信息（或服务器未返回 Content-Length），正在以流式方式下载。";
+                ? ant_tr(STR_BM_PROBING)
+                : ant_tr(STR_BM_UNKNOWN_SIZE_STREAM);
             DrawTextW(memDC, msg, -1, &msgRc, DT_CENTER | DT_VCENTER | DT_WORDBREAK);
         } else {
             float rad = dark ? 3.5f : 1.5f;
@@ -278,10 +279,10 @@ static void update_tooltip_for_cell(HWND hwnd, BlockMapState *st, int cell) {
     ant_format_bytes(c_end, s2, 48);
 
     if (ci.owner_thread >= 0) {
-        swprintf(st->tip_text, 256, L"区块 #%d (%ls - %ls) | 完成 %.1f%% | 线程 Ant #%d",
+        swprintf(st->tip_text, 256, ant_tr(STR_BM_TIP_WITH_THREAD),
                  cell + 1, s1, s2, ci.ratio * 100.0, ci.owner_thread + 1);
     } else {
-        swprintf(st->tip_text, 256, L"区块 #%d (%ls - %ls) | 完成 %.1f%%",
+        swprintf(st->tip_text, 256, ant_tr(STR_BM_TIP_NO_THREAD),
                  cell + 1, s1, s2, ci.ratio * 100.0);
     }
 

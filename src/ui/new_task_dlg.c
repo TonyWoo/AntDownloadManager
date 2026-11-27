@@ -4,6 +4,7 @@
 #include "app.h"
 #include "resource.h"
 #include "util/url_parser.h"
+#include "util/i18n.h"
 
 #define ANT_NEW_DLG_CLASS L"AntNewTaskDialogClass"
 
@@ -44,7 +45,7 @@ static bool browse_folder(HWND owner, wchar_t *path_io, size_t cap) {
     BROWSEINFOW bi;
     memset(&bi, 0, sizeof(bi));
     bi.hwndOwner = owner;
-    bi.lpszTitle = L"选择文件保存目录";
+    bi.lpszTitle = ant_tr(STR_NEW_BROWSE_TITLE);
     bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
     PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
     if (!pidl) return false;
@@ -71,8 +72,8 @@ static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
 
             HINSTANCE hi = g_app.hInstance;
             int y = 16;
-            int lbl_w = 88;
-            int edit_x = 106;
+            int lbl_w = 96;
+            int edit_x = 114;
             int edit_w = 374;
             DWORD edit_ex = ant_theme_is_dark() ? 0 : WS_EX_CLIENTEDGE;
             DWORD edit_st = WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL | (ant_theme_is_dark() ? WS_BORDER : 0);
@@ -83,63 +84,63 @@ static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                 SendMessageW(hl, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE); \
             } while (0)
 
-            ADD_LABEL(L"下载链接:", y);
+            ADD_LABEL(ant_tr(STR_NEW_LBL_URL), y);
             st->hwndUrl = CreateWindowExW(edit_ex, L"EDIT", st->params->url, edit_st,
                                           edit_x, y, edit_w, 24, hwnd, (HMENU)IDC_NEW_URL, hi, NULL);
             SendMessageW(st->hwndUrl, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
 
             y += 34;
-            ADD_LABEL(L"保存目录:", y);
+            ADD_LABEL(ant_tr(STR_NEW_LBL_DIR), y);
             st->hwndDir = CreateWindowExW(edit_ex, L"EDIT", st->params->save_dir, edit_st,
-                                          edit_x, y, edit_w - 80, 24, hwnd, (HMENU)IDC_NEW_DIR, hi, NULL);
+                                          edit_x, y, edit_w - 84, 24, hwnd, (HMENU)IDC_NEW_DIR, hi, NULL);
             SendMessageW(st->hwndDir, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
-            HWND hBrowse = CreateWindowExW(0, L"BUTTON", L"浏览...",
+            HWND hBrowse = CreateWindowExW(0, L"BUTTON", ant_tr(STR_NEW_BTN_BROWSE),
                                            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-                                           edit_x + edit_w - 72, y, 72, 24, hwnd, (HMENU)IDC_NEW_BROWSE, hi, NULL);
+                                           edit_x + edit_w - 76, y, 76, 24, hwnd, (HMENU)IDC_NEW_BROWSE, hi, NULL);
             SendMessageW(hBrowse, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
 
             y += 34;
-            ADD_LABEL(L"另存文件名:", y);
+            ADD_LABEL(ant_tr(STR_NEW_LBL_FILENAME), y);
             st->hwndFile = CreateWindowExW(edit_ex, L"EDIT", st->params->filename, edit_st,
                                            edit_x, y, edit_w, 24, hwnd, (HMENU)IDC_NEW_FILENAME, hi, NULL);
             SendMessageW(st->hwndFile, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
 
             y += 34;
-            ADD_LABEL(L"蚂蚁线程数:", y);
+            ADD_LABEL(ant_tr(STR_NEW_LBL_THREADS), y);
             st->hwndThreads = CreateWindowExW(0, L"COMBOBOX", NULL,
                                               WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL,
-                                              edit_x, y, 100, 260, hwnd, (HMENU)IDC_NEW_THREADS, hi, NULL);
+                                              edit_x, y, 108, 260, hwnd, (HMENU)IDC_NEW_THREADS, hi, NULL);
             SendMessageW(st->hwndThreads, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
             for (int i = 1; i <= ANT_MAX_THREADS; i++) {
                 wchar_t tb[32];
-                swprintf(tb, 32, L"%d 线程", i);
+                swprintf(tb, 32, ant_tr(i == 1 ? STR_NEW_THREAD_ITEM_SINGULAR : STR_NEW_THREAD_ITEM_PLURAL), i);
                 SendMessageW(st->hwndThreads, CB_ADDSTRING, 0, (LPARAM)tb);
             }
             int def_idx = st->params->thread_count - 1;
             if (def_idx < 0 || def_idx >= ANT_MAX_THREADS) def_idx = ANT_DEFAULT_THREADS - 1;
             SendMessageW(st->hwndThreads, CB_SETCURSEL, (WPARAM)def_idx, 0);
 
-            HWND hLimLbl = CreateWindowExW(0, L"STATIC", L"限速 (KB/s, 0=不限):",
+            HWND hLimLbl = CreateWindowExW(0, L"STATIC", ant_tr(STR_NEW_LBL_LIMIT),
                                            WS_CHILD | WS_VISIBLE | SS_RIGHT,
-                                           edit_x + 112, y + 3, 140, 20, hwnd, NULL, hi, NULL);
+                                           edit_x + 114, y + 3, 144, 20, hwnd, NULL, hi, NULL);
             SendMessageW(hLimLbl, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
 
             st->hwndLimit = CreateWindowExW(edit_ex, L"EDIT", L"0", edit_st | ES_NUMBER,
-                                            edit_x + 258, y, 116, 24, hwnd, (HMENU)IDC_NEW_LIMIT, hi, NULL);
+                                            edit_x + 264, y, 110, 24, hwnd, (HMENU)IDC_NEW_LIMIT, hi, NULL);
             SendMessageW(st->hwndLimit, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
 
             y += 36;
             st->auto_start = true;
-            st->hwndAuto = CreateWindowExW(0, L"BUTTON", L"创建后立即启动多线程下载",
+            st->hwndAuto = CreateWindowExW(0, L"BUTTON", ant_tr(STR_NEW_CHK_AUTOSTART),
                                            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-                                           edit_x, y, 250, 24, hwnd, (HMENU)IDC_NEW_AUTOSTART, hi, NULL);
+                                           edit_x, y, 320, 24, hwnd, (HMENU)IDC_NEW_AUTOSTART, hi, NULL);
             SendMessageW(st->hwndAuto, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
 
             y += 38;
-            HWND hOk = CreateWindowExW(0, L"BUTTON", L"开始下载",
+            HWND hOk = CreateWindowExW(0, L"BUTTON", ant_tr(STR_NEW_BTN_START),
                                        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-                                       edit_x + edit_w - 182, y, 88, 30, hwnd, (HMENU)IDOK, hi, NULL);
-            HWND hCancel = CreateWindowExW(0, L"BUTTON", L"取消",
+                                       edit_x + edit_w - 190, y, 96, 30, hwnd, (HMENU)IDOK, hi, NULL);
+            HWND hCancel = CreateWindowExW(0, L"BUTTON", ant_tr(STR_NEW_BTN_CANCEL),
                                            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
                                            edit_x + edit_w - 86, y, 86, 30, hwnd, (HMENU)IDCANCEL, hi, NULL);
             SendMessageW(hOk, WM_SETFONT, (WPARAM)g_app.hFontBold, TRUE);
@@ -235,12 +236,12 @@ static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                 GetWindowTextW(st->hwndLimit, lim_txt, 32);
 
                 if (!ant_is_http_url(url)) {
-                    MessageBoxW(hwnd, L"请输入有效的 http:// 或 https:// 下载链接。", L"提示", MB_ICONWARNING);
+                    MessageBoxW(hwnd, ant_tr(STR_NEW_ERR_INVALID_URL), ant_tr(STR_HINT_TITLE), MB_ICONWARNING);
                     SetFocus(st->hwndUrl);
                     return 0;
                 }
                 if (dir[0] == L'\0') {
-                    MessageBoxW(hwnd, L"请选择有效的保存目录。", L"提示", MB_ICONWARNING);
+                    MessageBoxW(hwnd, ant_tr(STR_NEW_ERR_INVALID_DIR), ant_tr(STR_HINT_TITLE), MB_ICONWARNING);
                     SetFocus(st->hwndDir);
                     return 0;
                 }
@@ -304,7 +305,7 @@ bool ant_show_new_task_dialog_ex(HWND hwndParent, const wchar_t *prefill_url, bo
     st.params = out;
 
     bool parent_active_visible = (hwndParent && IsWindow(hwndParent) && IsWindowVisible(hwndParent) && !IsIconic(hwndParent));
-    int dlg_w = 514, dlg_h = 278;
+    int dlg_w = 522, dlg_h = 278;
     RECT pr;
     int x = CW_USEDEFAULT, y = CW_USEDEFAULT;
     if (parent_active_visible && !from_clipboard) {
@@ -320,7 +321,7 @@ bool ant_show_new_task_dialog_ex(HWND hwndParent, const wchar_t *prefill_url, bo
 
     HWND owner = (from_clipboard && !parent_active_visible) ? NULL : hwndParent;
     DWORD ex_style = WS_EX_DLGMODALFRAME | (from_clipboard ? WS_EX_TOPMOST : 0);
-    const wchar_t *title = from_clipboard ? L"新建下载任务 (剪贴板检测) - 网络蚂蚁" : L"新建下载任务 - 网络蚂蚁";
+    const wchar_t *title = from_clipboard ? ant_tr(STR_NEW_TITLE_CLIPBOARD) : ant_tr(STR_NEW_TITLE);
 
     if (hwndParent && parent_active_visible) EnableWindow(hwndParent, FALSE);
     HWND hwndDlg = CreateWindowExW(ex_style, ANT_NEW_DLG_CLASS, title,

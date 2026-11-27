@@ -3,6 +3,7 @@
 #include "ui/gfx.h"
 #include "app.h"
 #include "resource.h"
+#include "util/i18n.h"
 #include <math.h>
 #include <ole2.h>
 
@@ -336,13 +337,19 @@ static void render_splash(HWND hwnd, SplashState *st) {
         sp_draw_text(g, L"v1.3 Pro", pill_x, pill_y, 64.0f * s, 20.0f * s,
                      L"Segoe UI", 10.5f * s, true, dark ? 0xFF38BDF8U : 0xFF0078D7U, 1, 1);
 
-        sp_draw_text(g, L"网络蚂蚁 · 高速多线程下载引擎",
+        sp_draw_text(g, ant_tr(STR_SPLASH_SUBTITLE),
                      pill_x + 72.0f * s, pill_y - 1.0f * s, tw - 72.0f * s, 22.0f * s,
                      L"Microsoft YaHei UI", 12.5f * s, false, sub_col, 0, 1);
 
         /* 7. Feature Highlight Micro-Pills */
-        static const wchar_t *tags[3] = { L"16 线程加速", L"动态分片窃取", L"剪贴板智能捕获" };
-        static const float tag_ws[3] = { 82.0f, 92.0f, 106.0f };
+        const wchar_t *tags[3] = {
+            ant_tr(STR_SPLASH_TAG_THREADS),
+            ant_tr(STR_SPLASH_TAG_STEAL),
+            ant_tr(STR_SPLASH_TAG_CLIPBOARD)
+        };
+        static const float tag_ws_zh[3] = { 82.0f, 92.0f, 106.0f };
+        static const float tag_ws_en[3] = { 96.0f, 90.0f, 100.0f };
+        const float *tag_ws = (ant_i18n_get_lang() == ANT_LANG_EN_US) ? tag_ws_en : tag_ws_zh;
         float fx = tx;
         float fy = cy + 108.0f * s;
         ARGB tag_bg = dark ? 0xFF1C2538U : 0xFFE8EFF8U;
@@ -420,7 +427,7 @@ static void render_splash(HWND hwnd, SplashState *st) {
         sp_draw_text(g, L"Pure C11 · Native Win32 · GDI+ Accelerated",
                      bar_x, foot_y, bar_w * 0.65f, 18.0f * s,
                      L"Segoe UI", 10.5f * s, false, mute_col, 0, 1);
-        sp_draw_text(g, L"点击或按 ESC 跳过",
+        sp_draw_text(g, ant_tr(STR_SPLASH_SKIP_HINT),
                      bar_x + bar_w * 0.65f, foot_y, bar_w * 0.35f, 18.0f * s,
                      L"Microsoft YaHei UI", 10.5f * s, false, mute_col, 2, 1);
 
@@ -524,7 +531,7 @@ HWND ant_splash_create(HINSTANCE hInst) {
     st->scale = scale;
     st->progress = 0.04f;
     st->alpha = 0;
-    ant_wstrcpy(st->status_text, 160, L"正在启动 AntDownloadManager...");
+    ant_wstrcpy(st->status_text, 160, ant_tr(STR_SPLASH_STARTING));
 
     BITMAPINFO bmi;
     memset(&bmi, 0, sizeof(bmi));

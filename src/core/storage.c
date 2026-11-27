@@ -1,5 +1,6 @@
 #include "core/storage.h"
 #include "util/crc32.h"
+#include "util/i18n.h"
 
 #pragma pack(push, 1)
 typedef struct {
@@ -68,7 +69,7 @@ bool ant_storage_preallocate(const wchar_t *part_path, uint64_t size, wchar_t *e
     HANDLE h = CreateFileW(part_path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                            NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) {
-        if (err_buf) swprintf(err_buf, err_cap, L"无法创建临时文件 (错误码 %lu)", GetLastError());
+        if (err_buf) swprintf(err_buf, err_cap, ant_tr(STR_STOR_ERR_CREATE_TEMP), GetLastError());
         return false;
     }
 
@@ -79,7 +80,7 @@ bool ant_storage_preallocate(const wchar_t *part_path, uint64_t size, wchar_t *e
             DWORD err = GetLastError();
             CloseHandle(h);
             DeleteFileW(part_path);
-            if (err_buf) swprintf(err_buf, err_cap, L"磁盘空间不足或预分配失败 (错误码 %lu)", err);
+            if (err_buf) swprintf(err_buf, err_cap, ant_tr(STR_STOR_ERR_PREALLOC), err);
             return false;
         }
     }
@@ -266,7 +267,7 @@ bool ant_storage_finalize(AntTask *task, wchar_t *err_buf, size_t err_cap) {
     if (!task) return false;
     if (!MoveFileExW(task->part_path, task->full_path, MOVEFILE_REPLACE_EXISTING)) {
         if (err_buf) {
-            swprintf(err_buf, err_cap, L"重命名完成文件失败 (错误码 %lu)", GetLastError());
+            swprintf(err_buf, err_cap, ant_tr(STR_STOR_ERR_RENAME), GetLastError());
         }
         return false;
     }
@@ -410,7 +411,7 @@ int ant_storage_load_task_list(AntTask **out_tasks, int max_tasks, HWND notify_h
         if (t->status != TASK_COMPLETED) {
             /* Try to restore exact segment progress from .antmeta */
             if (ant_storage_load_meta(t->meta_path, t)) {
-                ant_log_add(&t->log, -1, ANT_LOG_INFO, L"已从断点文件恢复进度 (%d 个分片)", t->segment_count);
+                ant_log_add(&t->log, -1, ANT_LOG_INFO, ant_tr(STR_STOR_LOG_META_RESTORED), t->segment_count);
             }
         }
         out_tasks[loaded++] = t;

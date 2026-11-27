@@ -1,5 +1,6 @@
 #include "core/http_client.h"
 #include "util/url_parser.h"
+#include "util/i18n.h"
 
 static HINTERNET g_hSession = NULL;
 
@@ -63,20 +64,20 @@ static bool do_probe_request(AntTask *task, const wchar_t *method, bool with_ran
                              AntProbeResult *res) {
     AntParsedUrl parsed;
     if (!ant_parse_url(task->url, &parsed)) {
-        ant_wstrcpy(res->error_text, 256, L"无效的 HTTP/HTTPS 链接");
+        ant_wstrcpy(res->error_text, 256, ant_tr(STR_HTTP_ERR_INVALID_URL));
         return false;
     }
 
     HINTERNET hSession = ant_http_get_session();
     if (!hSession) {
-        ant_wstrcpy(res->error_text, 256, L"WinHTTP 初始化失败");
+        ant_wstrcpy(res->error_text, 256, ant_tr(STR_HTTP_ERR_INIT_FAIL));
         return false;
     }
 
     HINTERNET hConnect = WinHttpConnect(hSession, parsed.host, parsed.port, 0);
     if (!hConnect) {
         res->win_error = GetLastError();
-        swprintf(res->error_text, 256, L"连接服务器失败 (错误码 %lu)", res->win_error);
+        swprintf(res->error_text, 256, ant_tr(STR_HTTP_ERR_CONNECT_FAIL), res->win_error);
         return false;
     }
 
@@ -87,7 +88,7 @@ static bool do_probe_request(AntTask *task, const wchar_t *method, bool with_ran
     if (!hRequest) {
         res->win_error = GetLastError();
         WinHttpCloseHandle(hConnect);
-        swprintf(res->error_text, 256, L"创建 HTTP 请求失败 (错误码 %lu)", res->win_error);
+        swprintf(res->error_text, 256, ant_tr(STR_HTTP_ERR_OPEN_REQ_FAIL), res->win_error);
         return false;
     }
 
@@ -96,7 +97,7 @@ static bool do_probe_request(AntTask *task, const wchar_t *method, bool with_ran
         LeaveCriticalSection(&task->lock);
         WinHttpCloseHandle(hRequest);
         WinHttpCloseHandle(hConnect);
-        ant_wstrcpy(res->error_text, 256, L"用户已取消");
+        ant_wstrcpy(res->error_text, 256, ant_tr(STR_HTTP_ERR_CANCELLED));
         return false;
     }
     task->hProbeRequest = hRequest;
@@ -159,7 +160,7 @@ static bool do_probe_request(AntTask *task, const wchar_t *method, bool with_ran
         }
     } else {
         res->win_error = err;
-        swprintf(res->error_text, 256, L"网络探测失败 (错误码 %lu)", err);
+        swprintf(res->error_text, 256, ant_tr(STR_HTTP_ERR_PROBE_FAIL), err);
     }
 
     EnterCriticalSection(&task->lock);
@@ -176,7 +177,7 @@ bool ant_http_probe(AntTask *task, AntProbeResult *res) {
     memset(res, 0, sizeof(*res));
     ant_wstrcpy(res->final_url, ANT_MAX_URL, task->url);
 
-    ant_log_add(&task->log, -1, ANT_LOG_INFO, L"发送 HEAD 探测请求: %ls", task->url);
+    ant_log_add(&task->log, -1, ANT_LOG_INFO, ant_tr(STR_HTTP_LOG_PROBE_HEAD), task->url);
     bool head_ok = do_probe_request(task, L"HEAD", false, res);
 
     if (InterlockedCompareExchange(&task->cancel_flag, 0, 0) != 0) {
@@ -187,7 +188,7 @@ bool ant_http_probe(AntTask *task, AntProbeResult *res) {
     if (!head_ok || res->status_code >= 400 || !res->has_content_length || !res->supports_range) {
         AntProbeResult range_res;
         memset(&range_res, 0, sizeof(range_res));
-        ant_log_add(&task->log, -1, ANT_LOG_INFO, L"使用 GET Range: bytes=0-0 探测断点续传能力...");
+        ant_log_add(&task->log, -1, ANT_LOG_INFO, L"%ls", ant_tr(STR_HTTP_LOG_PROBE_RANGE));
         if (do_probe_request(task, L"GET", true, &range_res)) {
             if (range_res.status_code == 206 || range_res.status_code == 200) {
                 *res = range_res;
@@ -203,7 +204,7 @@ bool ant_http_probe(AntTask *task, AntProbeResult *res) {
         return true;
     }
     if (res->status_code > 0 && res->error_text[0] == L'\0') {
-        swprintf(res->error_text, 256, L"服务器返回 HTTP %lu", res->status_code);
+        swprintf(res->error_text, 256, ant_tr(STR_HTTP_ERR_STATUS), res->status_code);
     }
     return false;
 }
@@ -248,14 +249,14 @@ AntSegDlResult ant_http_download_segment(AntTask *task, int thread_idx, int seg_
     }
 
     if (!ant_parse_url(req_url, &parsed)) {
-        ant_wstrcpy(err_out, err_cap, L"URL 解析失败");
+        ant_wstrcpy(err_out, err_cap, ant_tr(STR_HTTP_ERR_URL_PARSE));
         return SEG_DL_FATAL;
     }
 
     HINTERNET hSession = ant_http_get_session();
     HINTERNET hConnect = WinHttpConnect(hSession, parsed.host, parsed.port, 0);
     if (!hConnect) {
-        swprintf(err_out, err_cap, L"连接失败 (%lu)", GetLastError());
+        swprintf(err_out, err_cap, ant_tr(STR_HTTP_ERR_CONN_SHORT), GetLastError());
         return SEG_DL_RETRYABLE;
     }
 
@@ -266,7 +267,7 @@ AntSegDlResult ant_http_download_segment(AntTask *task, int thread_idx, int seg_
     if (!hRequest) {
         DWORD e = GetLastError();
         WinHttpCloseHandle(hConnect);
-        swprintf(err_out, err_cap, L"创建请求失败 (%lu)", e);
+        swprintf(err_out, err_cap, ant_tr(STR_HTTP_ERR_REQ_SHORT), e);
         return SEG_DL_RETRYABLE;
     }
 
@@ -280,7 +281,7 @@ AntSegDlResult ant_http_download_segment(AntTask *task, int thread_idx, int seg_
     }
     task->threads[thread_idx].hRequest = hRequest;
     task->threads[thread_idx].state = THR_CONNECTING;
-    ant_wstrcpy(task->threads[thread_idx].status_text, 96, L"正在连接...");
+    ant_wstrcpy(task->threads[thread_idx].status_text, 96, ant_tr(STR_HTTP_THR_CONNECTING));
     LeaveCriticalSection(&task->lock);
 
     if (supports_range && end_off != UINT64_MAX) {
@@ -302,11 +303,11 @@ AntSegDlResult ant_http_download_segment(AntTask *task, int thread_idx, int seg_
         }
 
         ant_log_add(&task->log, thread_idx, ANT_LOG_INFO,
-                    L"分片 #%u 请求 Range: %llu-%llu",
+                    ant_tr(STR_HTTP_LOG_SEG_RANGE),
                     task->segments[seg_idx].id,
                     (unsigned long long)cur_off, (unsigned long long)end_off);
     } else {
-        ant_log_add(&task->log, thread_idx, ANT_LOG_INFO, L"单线程 GET 流式请求");
+        ant_log_add(&task->log, thread_idx, ANT_LOG_INFO, L"%ls", ant_tr(STR_HTTP_LOG_SINGLE_GET));
     }
 
     BOOL ok = WinHttpSendRequest(hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
@@ -321,7 +322,7 @@ AntSegDlResult ant_http_download_segment(AntTask *task, int thread_idx, int seg_
         if (InterlockedCompareExchange(&task->cancel_flag, 0, 0) != 0) {
             result = SEG_DL_CANCELLED;
         } else {
-            swprintf(err_out, err_cap, L"请求/响应失败 (错误码 %lu)", e);
+            swprintf(err_out, err_cap, ant_tr(STR_HTTP_ERR_REQ_RESP), e);
             result = SEG_DL_RETRYABLE;
         }
         goto cleanup;
@@ -333,21 +334,21 @@ AntSegDlResult ant_http_download_segment(AntTask *task, int thread_idx, int seg_
 
     if (supports_range && status == 200 && cur_off > 0) {
         /* Server ignored Range or If-Range failed because remote file changed */
-        ant_wstrcpy(err_out, err_cap, L"远端文件已变更或不再支持 Range");
+        ant_wstrcpy(err_out, err_cap, ant_tr(STR_HTTP_ERR_REMOTE_CHANGED));
         result = SEG_DL_REMOTE_CHANGED;
         goto cleanup;
     }
     if (status != 206 && status != 200) {
-        swprintf(err_out, err_cap, L"服务器返回 HTTP %lu", status);
+        swprintf(err_out, err_cap, ant_tr(STR_HTTP_ERR_STATUS), status);
         result = (status >= 500 || status == 429 || status == 408) ? SEG_DL_RETRYABLE : SEG_DL_FATAL;
         goto cleanup;
     }
 
-    ant_log_add(&task->log, thread_idx, ANT_LOG_OK, L"连接成功 (HTTP %lu)，开始接收数据", status);
+    ant_log_add(&task->log, thread_idx, ANT_LOG_OK, ant_tr(STR_HTTP_LOG_CONN_OK), status);
 
     EnterCriticalSection(&task->lock);
     task->threads[thread_idx].state = THR_DOWNLOADING;
-    ant_wstrcpy(task->threads[thread_idx].status_text, 96, L"下载中");
+    ant_wstrcpy(task->threads[thread_idx].status_text, 96, ant_tr(STR_THR_ST_DOWNLOADING));
     LeaveCriticalSection(&task->lock);
 
     uint8_t *wbuf = (uint8_t *)malloc(ANT_WRITE_BUF_SIZE);
@@ -355,7 +356,7 @@ AntSegDlResult ant_http_download_segment(AntTask *task, int thread_idx, int seg_
     if (!wbuf || !rbuf) {
         free(wbuf);
         free(rbuf);
-        ant_wstrcpy(err_out, err_cap, L"内存分配失败");
+        ant_wstrcpy(err_out, err_cap, ant_tr(STR_HTTP_ERR_OOM));
         result = SEG_DL_FATAL;
         goto cleanup;
     }
@@ -398,7 +399,7 @@ AntSegDlResult ant_http_download_segment(AntTask *task, int thread_idx, int seg_
             if (InterlockedCompareExchange(&task->cancel_flag, 0, 0) != 0) {
                 result = SEG_DL_CANCELLED;
             } else {
-                swprintf(err_out, err_cap, L"读取数据中断 (错误码 %lu)", e);
+                swprintf(err_out, err_cap, ant_tr(STR_HTTP_ERR_READ_INTERRUPTED), e);
                 result = SEG_DL_RETRYABLE;
             }
             break;
@@ -407,7 +408,7 @@ AntSegDlResult ant_http_download_segment(AntTask *task, int thread_idx, int seg_
         if (bytes_read == 0) {
             /* EOF from server */
             if (supports_range && latest_end != UINT64_MAX && write_cursor <= latest_end) {
-                swprintf(err_out, err_cap, L"连接提前结束 (还差 %llu 字节)",
+                swprintf(err_out, err_cap, ant_tr(STR_HTTP_ERR_EOF_EARLY),
                          (unsigned long long)(latest_end - write_cursor + 1));
                 result = SEG_DL_RETRYABLE;
             } else {
@@ -445,7 +446,7 @@ AntSegDlResult ant_http_download_segment(AntTask *task, int thread_idx, int seg_
 
             if (wbuf_used >= ANT_WRITE_BUF_SIZE) {
                 if (!write_all_at_offset(hFile, flush_offset, wbuf, wbuf_used)) {
-                    swprintf(err_out, err_cap, L"写入磁盘失败 (错误码 %lu)", GetLastError());
+                    swprintf(err_out, err_cap, ant_tr(STR_HTTP_ERR_DISK_WRITE), GetLastError());
                     result = SEG_DL_FATAL;
                     disk_err = true;
                     break;
@@ -497,7 +498,7 @@ AntSegDlResult ant_http_download_segment(AntTask *task, int thread_idx, int seg_
             ant_speed_meter_add_bytes(&task->threads[thread_idx].speed, wbuf_used);
             ant_speed_meter_add_bytes(&task->total_speed, wbuf_used);
         } else if (result == SEG_DL_OK) {
-            swprintf(err_out, err_cap, L"刷盘失败 (错误码 %lu)", GetLastError());
+            swprintf(err_out, err_cap, ant_tr(STR_HTTP_ERR_DISK_FLUSH), GetLastError());
             result = SEG_DL_FATAL;
         }
     }

@@ -3,6 +3,7 @@
 #include "ui/gfx.h"
 #include "app.h"
 #include "util/url_parser.h"
+#include "util/i18n.h"
 
 typedef struct {
     AntTaskSnapshot snap;
@@ -41,14 +42,14 @@ static void paint_speed_graph(HWND hwnd, SpeedGraphState *st) {
         SelectObject(memDC, g_app.hFontUI);
         SetTextColor(memDC, c->text_muted);
         RECT mr = { 0, 20, w, h };
-        DrawTextW(memDC, L"选择一个下载任务以查看最近 60 秒实时速度曲线。", -1,
+        DrawTextW(memDC, ant_tr(STR_SG_EMPTY), -1,
                   &mr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     } else {
         wchar_t s_cur[32], s_pk[32], s_eta[32], hdr_txt[192];
         ant_format_speed(st->snap.total_speed_bps, s_cur, 32);
         ant_format_speed(st->snap.peak_speed_bps, s_pk, 32);
         ant_format_eta(st->snap.eta_seconds, s_eta, 32);
-        swprintf(hdr_txt, 192, L"当前速度: %ls    ·    峰值速度: %ls    ·    预计剩余: %ls    ·    活动线程: %d / %d",
+        swprintf(hdr_txt, 192, ant_tr(STR_SG_HEADER_FMT),
                  s_cur, s_pk, s_eta, st->snap.active_threads, st->snap.configured_threads);
         SetTextColor(memDC, c->text_primary);
         RECT tr = { 16, 8, w - 16, 28 };
@@ -90,7 +91,7 @@ static void paint_speed_graph(HWND hwnd, SpeedGraphState *st) {
             RECT xl2 = { right - 60, bottom + 5, right, h };
             DrawTextW(memDC, L"-60s", -1, &xl1, DT_LEFT | DT_SINGLELINE);
             DrawTextW(memDC, L"-30s", -1, &xlm, DT_CENTER | DT_SINGLELINE);
-            DrawTextW(memDC, L"现在",  -1, &xl2, DT_RIGHT | DT_SINGLELINE);
+            DrawTextW(memDC, ant_tr(STR_SG_NOW), -1, &xl2, DT_RIGHT | DT_SINGLELINE);
 
             int n = st->snap.speed_history_count;
             if (n >= 2) {
