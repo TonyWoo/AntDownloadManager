@@ -40,7 +40,7 @@ static bool extract_url_from_data_object(IDataObject *pDataObj, wchar_t *out, si
     memset(&stg, 0, sizeof(stg));
     if (SUCCEEDED(pDataObj->lpVtbl->GetData(pDataObj, &fmt, &stg)) && stg.hGlobal) {
         const wchar_t *txt = (const wchar_t *)GlobalLock(stg.hGlobal);
-        if (txt && ant_is_http_url(txt)) {
+        if (txt && ant_is_supported_url(txt)) {
             size_t i = 0;
             while (txt[i] && txt[i] != L'\r' && txt[i] != L'\n' && i + 1 < cap) {
                 out[i] = txt[i];
@@ -59,7 +59,7 @@ static bool extract_url_from_data_object(IDataObject *pDataObj, wchar_t *out, si
         memset(&stg, 0, sizeof(stg));
         if (SUCCEEDED(pDataObj->lpVtbl->GetData(pDataObj, &fmt2, &stg)) && stg.hGlobal) {
             const wchar_t *txt = (const wchar_t *)GlobalLock(stg.hGlobal);
-            if (txt && ant_is_http_url(txt)) ant_wstrcpy(out, cap, txt);
+            if (txt && ant_is_supported_url(txt)) ant_wstrcpy(out, cap, txt);
             if (txt) GlobalUnlock(stg.hGlobal);
             ReleaseStgMedium(&stg);
             if (out[0]) return true;

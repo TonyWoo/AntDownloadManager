@@ -197,7 +197,7 @@ static const wchar_t *const g_strings_zh[STR_COUNT] = {
     [STR_NEW_CHK_AUTOSTART]         = L"创建后立即启动多线程下载",
     [STR_NEW_BTN_START]             = L"开始下载",
     [STR_NEW_BTN_CANCEL]            = L"取消",
-    [STR_NEW_ERR_INVALID_URL]       = L"请输入有效的 http:// 或 https:// 下载链接。",
+    [STR_NEW_ERR_INVALID_URL]       = L"请输入有效的 http://、https:// 或 ed2k:// 下载链接。",
     [STR_NEW_ERR_INVALID_DIR]       = L"请选择有效的保存目录。",
 
     /* Settings Dialog */
@@ -488,7 +488,7 @@ static const wchar_t *const g_strings_en[STR_COUNT] = {
     [STR_NEW_CHK_AUTOSTART]         = L"Start multi-threaded download immediately",
     [STR_NEW_BTN_START]             = L"Start",
     [STR_NEW_BTN_CANCEL]            = L"Cancel",
-    [STR_NEW_ERR_INVALID_URL]       = L"Please enter a valid http:// or https:// download URL.",
+    [STR_NEW_ERR_INVALID_URL]       = L"Please enter a valid http://, https://, or ed2k:// download URL.",
     [STR_NEW_ERR_INVALID_DIR]       = L"Please select a valid save folder.",
 
     /* Settings Dialog */

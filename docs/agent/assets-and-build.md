@@ -39,5 +39,5 @@
    - `APP_SOURCES` 列表；若属于核心模块，同时更新 `add_executable(test_core ...)` 列表。
 
 ### 标准链接库集合
-- 主程序 (`AntGet.exe`，由构建脚本顶部 `APP_NAME` 控制)：`-lwinhttp -lcomctl32 -lcomdlg32 -lshell32 -lole32 -luuid -lgdi32 -lgdiplus -luser32 -ladvapi32 -lshlwapi`（GUI 子系统 `-mwindows -municode -static-libgcc`）。
-- 单测 (`test_core.exe`)：`-lwinhttp -lshlwapi -lshell32 -ladvapi32 -luser32`（控制台子系统 `-static-libgcc`）。
+- 主程序 (`AntGet.exe`，由构建脚本顶部 `APP_NAME` 控制)：`-lwinhttp -lws2_32 -lcomctl32 -lcomdlg32 -lshell32 -lole32 -luuid -lgdi32 -lgdiplus -luser32 -ladvapi32 -lshlwapi`（GUI 子系统 `-mwindows -municode -static-libgcc`）。
+- 单测 (`test_core.exe`)：`-lwinhttp -lws2_32 -lshlwapi -lshell32 -ladvapi32 -luser32`（控制台子系统 `-static-libgcc`）。

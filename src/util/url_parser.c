@@ -1,4 +1,5 @@
 #include "util/url_parser.h"
+#include "util/ed2k_link.h"
 #include <wctype.h>
 
 static int hex_val(int c) {
@@ -61,13 +62,25 @@ bool ant_is_http_url(const wchar_t *text) {
            (_wcsnicmp(text, L"https://", 8) == 0 && text[8] != L'\0');
 }
 
+bool ant_is_supported_url(const wchar_t *text) {
+    if (!text) return false;
+    if (ant_is_http_url(text)) return true;
+    if (ant_is_ed2k_url(text)) {
+        AntEd2kLink link;
+        return ant_ed2k_parse_link(text, &link);
+    }
+    return false;
+}
+
 bool ant_extract_clipboard_url(const wchar_t *text, wchar_t *out_url, size_t out_cap) {
     if (!text || !out_url || out_cap == 0) return false;
     out_url[0] = L'\0';
 
     const wchar_t *p = text;
     while (*p == L' ' || *p == L'\t' || *p == L'\r' || *p == L'\n') p++;
-    if (!ant_is_http_url(p)) return false;
+    bool is_http = ant_is_http_url(p);
+    bool is_ed2k = !is_http && ant_is_ed2k_url(p);
+    if (!is_http && !is_ed2k) return false;
 
     const wchar_t *start = p;
     while (*p && *p != L'\r' && *p != L'\n') {
@@ -89,13 +102,24 @@ bool ant_extract_clipboard_url(const wchar_t *text, wchar_t *out_url, size_t out
     size_t len = (size_t)(end - start);
     if (len < 10 || len >= out_cap) return false;
 
-    /* Reject embedded whitespace inside URL */
-    for (size_t i = 0; i < len; i++) {
-        if (start[i] == L' ' || start[i] == L'\t') return false;
+    /* Reject embedded whitespace inside HTTP URLs (eD2k filenames may occasionally contain spaces) */
+    if (is_http) {
+        for (size_t i = 0; i < len; i++) {
+            if (start[i] == L' ' || start[i] == L'\t') return false;
+        }
     }
 
     memcpy(out_url, start, len * sizeof(wchar_t));
     out_url[len] = L'\0';
+
+    if (is_ed2k) {
+        AntEd2kLink link;
+        if (!ant_ed2k_parse_link(out_url, &link)) {
+            out_url[0] = L'\0';
+            return false;
+        }
+        return true;
+    }
 
     AntParsedUrl parsed;
     if (!ant_parse_url(out_url, &parsed)) {
@@ -188,7 +212,12 @@ static bool ext_matches_list(const wchar_t *ext, const wchar_t *ext_list) {
 }
 
 bool ant_is_downloadable_url(const wchar_t *url, const wchar_t *ext_list) {
-    if (!url || !ant_is_http_url(url)) return false;
+    if (!url) return false;
+    if (ant_is_ed2k_url(url)) {
+        AntEd2kLink link;
+        return ant_ed2k_parse_link(url, &link);
+    }
+    if (!ant_is_http_url(url)) return false;
 
     AntParsedUrl parsed;
     if (!ant_parse_url(url, &parsed)) return false;
@@ -325,6 +354,14 @@ void ant_extract_filename_from_url(const wchar_t *url, wchar_t *out, size_t out_
     if (!out || out_cap == 0) return;
     ant_wstrcpy(out, out_cap, L"download.bin");
     if (!url || !url[0]) return;
+
+    if (ant_is_ed2k_url(url)) {
+        AntEd2kLink link;
+        if (ant_ed2k_parse_link(url, &link) && link.filename[0]) {
+            ant_wstrcpy(out, out_cap, link.filename);
+        }
+        return;
+    }
 
     AntParsedUrl parsed;
     if (!ant_parse_url(url, &parsed)) return;

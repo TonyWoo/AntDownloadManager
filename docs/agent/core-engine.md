@@ -4,12 +4,15 @@
 
 ## 1. 模块边界
 
-- `src/core/task.[ch]`：`AntTask` 核心数据结构、状态枚举、路径构建 (`ant_task_rebuild_paths`) 与 UI 快照捕获 (`ant_task_capture_snapshot`)。
-- `src/core/engine.[ch]`：调度线程 (`coordinator_thread_proc`)、工作线程池 (`worker_thread_proc`)、初始分段 (`ant_engine_init_segments`) 与动态分片窃取 (`ant_engine_acquire_segment_locked`)。
-- `src/core/http_client.[ch]`：全局 WinHTTP 会话管理、HEAD/Range 探测 (`ant_http_probe`)、分片流式下载与单任务限速 (`ant_http_download_segment`)。
+- `src/core/protocol.[ch]`：通用多协议插件注册表（`AntProtocolHandler` 虚表 + `AntEngineCallbacks` + `AntUriInfo`），当前内置 `HTTP/HTTPS` (`proto_http.c`) 与 `eD2k` (`proto_ed2k.c`)，并预留 `ANT_PROTO_BT` / `ANT_PROTO_FTP` 枚举与能力位，新增协议（如 BitTorrent/Magnet）只需实现插件并在 `ant_protocol_register_builtins()` 注册即可。
+- `src/core/task.[ch]`：`AntTask` 协议无关核心数据结构（含 `protocol`、`content_hash[32]`、`proto_ctx`）、状态枚举、路径构建 (`ant_task_rebuild_paths`) 与 UI 快照捕获 (`ant_task_capture_snapshot`)。
+- `src/core/engine.[ch]`：协议无关任务协调入口、初始分段 (`ant_engine_init_segments`)、动态分片窃取 (`ant_engine_acquire_segment_locked`) 及多态暂停/中止分发。
+- `src/core/proto_http.c` + `src/core/http_client.[ch]`：HTTP/HTTPS 协议插件（全局 WinHTTP 会话管理、HEAD/Range 探测、多线程分段流式下载与单任务限速）。
+- `src/core/proto_ed2k.c`：纯 C Winsock2 (`ws2_32.dll`) eD2k 协议插件（内置源 + eD2k Server `OP_LOGINREQUEST`/`OP_GETSOURCES` 寻源、多 Peer 并发 `OP_REQUESTPARTS`/`OP_SENDINGPART` 分块拉取、排队名次 `OP_QUEUERANKING`、毫秒级关闭套接字中止、完成前 9.28 MiB MD4 校验）。
 - `src/core/storage.[ch]`：`.antpart` 预分配、`.antmeta` CRC32 原子持久化、`tasks.dat` 任务列表读写、应用目录与默认下载目录解析。
 - `src/core/speed_meter.[ch]`：滑动窗口速度统计与 60 秒历史采样。
-- `src/util/url_parser.[ch]`：URL 拆解、`Content-Disposition` (含 RFC 5987 `filename*=UTF-8''`)、文件名清洗、字节/速度/ETA 格式化、剪贴板单行 URL 提取 (`ant_extract_clipboard_url`) 与可下载文件识别 (`ant_is_downloadable_url`)。
+- `src/util/md4.[ch]` & `src/util/ed2k_link.[ch]`：纯 C RFC 1320 MD4、eD2k 多分片根哈希计算与 `ed2k://|file|...` 链接解析。
+- `src/util/url_parser.[ch]`：多协议 URL 识别 (`ant_is_supported_url`)、HTTP URL 拆解、`Content-Disposition` (含 RFC 5987 `filename*=UTF-8''`)、文件名清洗、字节/速度/ETA 格式化、剪贴板单行 URL 提取 (`ant_extract_clipboard_url`) 与可下载文件识别 (`ant_is_downloadable_url`)。
 
 ## 2. 线程模型与锁规则（关键不变量）
 

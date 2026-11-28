@@ -28,7 +28,7 @@ static void read_clipboard_url(wchar_t *out, size_t cap) {
     HANDLE h = GetClipboardData(CF_UNICODETEXT);
     if (h) {
         const wchar_t *txt = (const wchar_t *)GlobalLock(h);
-        if (txt && ant_is_http_url(txt)) {
+        if (txt && ant_is_supported_url(txt)) {
             size_t i = 0;
             while (txt[i] && txt[i] != L'\r' && txt[i] != L'\n' && i + 1 < cap) {
                 out[i] = txt[i];
@@ -210,7 +210,7 @@ static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             if (id == IDC_NEW_URL && code == EN_CHANGE && !st->user_edited_filename) {
                 wchar_t url[ANT_MAX_URL] = {0};
                 GetWindowTextW(st->hwndUrl, url, ANT_MAX_URL);
-                if (ant_is_http_url(url)) {
+                if (ant_is_supported_url(url)) {
                     wchar_t fname[MAX_PATH] = {0};
                     ant_extract_filename_from_url(url, fname, MAX_PATH);
                     SetWindowTextW(st->hwndFile, fname);
@@ -235,7 +235,7 @@ static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                 GetWindowTextW(st->hwndFile, fname, MAX_PATH);
                 GetWindowTextW(st->hwndLimit, lim_txt, 32);
 
-                if (!ant_is_http_url(url)) {
+                if (!ant_is_supported_url(url)) {
                     MessageBoxW(hwnd, ant_tr(STR_NEW_ERR_INVALID_URL), ant_tr(STR_HINT_TITLE), MB_ICONWARNING);
                     SetFocus(st->hwndUrl);
                     return 0;
@@ -296,7 +296,7 @@ bool ant_show_new_task_dialog_ex(HWND hwndParent, const wchar_t *prefill_url, bo
     out->thread_count = g_app.last_thread_count > 0 ? g_app.last_thread_count : ANT_DEFAULT_THREADS;
     out->auto_start = true;
 
-    if (prefill_url && ant_is_http_url(prefill_url)) ant_wstrcpy(out->url, ANT_MAX_URL, prefill_url);
+    if (prefill_url && ant_is_supported_url(prefill_url)) ant_wstrcpy(out->url, ANT_MAX_URL, prefill_url);
     else read_clipboard_url(out->url, ANT_MAX_URL);
     if (out->url[0]) ant_extract_filename_from_url(out->url, out->filename, MAX_PATH);
 

@@ -9,13 +9,18 @@ set(APP_SOURCES
     src/main.c
     src/app.c
     src/util/crc32.c
+    src/util/md4.c
+    src/util/ed2k_link.c
     src/util/url_parser.c
     src/util/ring_log.c
     src/util/i18n.c
     src/core/speed_meter.c
     src/core/task.c
     src/core/storage.c
+    src/core/protocol.c
     src/core/http_client.c
+    src/core/proto_http.c
+    src/core/proto_ed2k.c
     src/core/engine.c
     src/ui/gfx.c
     src/ui/theme.c
@@ -41,6 +46,7 @@ target_compile_definitions(${APP_NAME} PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0
 
 target_link_libraries(${APP_NAME} PRIVATE
     winhttp
+    ws2_32
     comctl32
     comdlg32
     shell32
@@ -64,18 +70,23 @@ endif()
 add_executable(test_core
     tests/test_core.c
     src/util/crc32.c
+    src/util/md4.c
+    src/util/ed2k_link.c
     src/util/url_parser.c
     src/util/ring_log.c
     src/util/i18n.c
     src/core/speed_meter.c
     src/core/task.c
     src/core/storage.c
+    src/core/protocol.c
     src/core/http_client.c
+    src/core/proto_http.c
+    src/core/proto_ed2k.c
     src/core/engine.c
 )
 target_include_directories(test_core PRIVATE src res)
 target_compile_definitions(test_core PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0601)
-target_link_libraries(test_core PRIVATE winhttp shlwapi shell32 advapi32 user32)
+target_link_libraries(test_core PRIVATE winhttp ws2_32 shlwapi shell32 advapi32 user32)
 if(MSVC)
     target_compile_options(test_core PRIVATE /W4 /utf-8 /D_CRT_SECURE_NO_WARNINGS)
 elseif(MINGW)

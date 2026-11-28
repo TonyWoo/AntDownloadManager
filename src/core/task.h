@@ -2,6 +2,7 @@
 #define ANT_TASK_H
 
 #include "common.h"
+#include "core/protocol.h"
 #include "core/speed_meter.h"
 #include "util/ring_log.h"
 
@@ -59,6 +60,7 @@ typedef struct {
 
 typedef struct AntTask {
     uint32_t id;
+    AntProtocolId protocol;
     wchar_t url[ANT_MAX_URL];
     wchar_t final_url[ANT_MAX_URL];
     wchar_t save_dir[MAX_PATH];
@@ -70,6 +72,8 @@ typedef struct AntTask {
 
     char etag[128];
     char last_modified[64];
+    uint8_t content_hash[32];    /* Protocol-agnostic digest (MD4=16B, SHA1=20B, SHA256=32B) */
+    uint8_t content_hash_len;
 
     uint64_t total_size;
     bool supports_range;
@@ -84,7 +88,8 @@ typedef struct AntTask {
     volatile LONG cancel_flag;
     CRITICAL_SECTION lock;
     HANDLE hControlThread;
-    HINTERNET hProbeRequest;  /* guarded by task->lock */
+    HINTERNET hProbeRequest;  /* guarded by task->lock (HTTP plugin) */
+    void *proto_ctx;          /* private runtime state owned by protocol plugin */
 
     AntSegment segments[ANT_MAX_SEGMENTS];
     int segment_count;
@@ -114,6 +119,7 @@ typedef struct {
 
 typedef struct {
     uint32_t id;
+    AntProtocolId protocol;
     wchar_t url[ANT_MAX_URL];
     wchar_t save_dir[MAX_PATH];
     wchar_t filename[MAX_PATH];

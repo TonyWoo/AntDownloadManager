@@ -8,17 +8,22 @@ CFLAGS  := -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter \
            -finput-charset=UTF-8 -Isrc -Ires
 
 LDFLAGS := -mwindows -municode -static-libgcc
-LIBS    := -lwinhttp -lcomctl32 -lcomdlg32 -lshell32 -lole32 -luuid -lgdi32 -lgdiplus -luser32 -ladvapi32 -lshlwapi
+LIBS    := -lwinhttp -lws2_32 -lcomctl32 -lcomdlg32 -lshell32 -lole32 -luuid -lgdi32 -lgdiplus -luser32 -ladvapi32 -lshlwapi
 
 CORE_SRCS := \
 	src/util/crc32.c \
+	src/util/md4.c \
+	src/util/ed2k_link.c \
 	src/util/url_parser.c \
 	src/util/ring_log.c \
 	src/util/i18n.c \
 	src/core/speed_meter.c \
 	src/core/task.c \
 	src/core/storage.c \
+	src/core/protocol.c \
 	src/core/http_client.c \
+	src/core/proto_http.c \
+	src/core/proto_ed2k.c \
 	src/core/engine.c
 
 UI_SRCS := \
@@ -68,7 +73,7 @@ test: $(TEST_BIN)
 
 $(TEST_BIN): tests/test_core.c $(CORE_SRCS)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) tests/test_core.c $(CORE_SRCS) -o $@ -static-libgcc -lwinhttp -lshlwapi -lshell32 -ladvapi32 -luser32
+	$(CC) $(CFLAGS) tests/test_core.c $(CORE_SRCS) -o $@ -static-libgcc -lwinhttp -lws2_32 -lshlwapi -lshell32 -ladvapi32 -luser32
 
 clean:
 	rm -rf build

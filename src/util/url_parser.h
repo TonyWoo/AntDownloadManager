@@ -16,6 +16,7 @@ typedef struct {
     L"mp3,flac,wav,aac,ogg,m4a,wma,jpg,jpeg,png,gif,webp,bmp,svg,psd,torrent,pkg,whl,jar,dll"
 
 bool ant_is_http_url(const wchar_t *text);
+bool ant_is_supported_url(const wchar_t *text);
 bool ant_extract_clipboard_url(const wchar_t *text, wchar_t *out_url, size_t out_cap);
 bool ant_is_downloadable_url(const wchar_t *url, const wchar_t *ext_list);
 bool ant_parse_url(const wchar_t *url, AntParsedUrl *out);

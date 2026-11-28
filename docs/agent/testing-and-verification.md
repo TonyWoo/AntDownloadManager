@@ -13,21 +13,27 @@ build\test_core.exe
 当前覆盖范围（纯内存/临时文件，无需外网）：
 - `test_crc32`：标准 CRC32 校验向量 (`"123456789"` → `0xCBF43926`)。
 - `test_url_parser`：HTTP/HTTPS 校验、端口与查询串解析、UTF-8 百分比解码文件名、`Content-Disposition` 与 RFC 5987 `filename*=`、剪贴板单行 URL 提取 (`ant_extract_clipboard_url`) 及可下载文件判定 (`ant_is_downloadable_url`，含路径扩展名、查询参数 `filename=` / `response-content-disposition=`、网页过滤、自定义/空扩展名列表)。
+- `test_md4_and_ed2k_hash`：RFC 1320 MD4 标准向量、Hex 编解码与 eD2k 文件根哈希往返。
+- `test_ed2k_link_and_protocol_registry`：`ed2k://|file|...` 解析（UTF-8 文件名、AICH、内置源/服务器）、剪贴板识别、通用协议注册表路由及动态扩展模拟 BT 插件。
+- `test_ed2k_peer_pool_and_coverage`：单 Peer 独占租约防重连冲突、指数冷却/永久失效状态机、乱序 10 KB 帧无空洞字节覆盖表、重复帧去重及动态分片窃取截断边界。
 - `test_segment_init_and_steal`：多段初始化与动态分片窃取边界连续性。
 - `test_meta_roundtrip`：`.antmeta` 原子保存、CRC32 校验、冷加载后 `SEG_ACTIVE` 重置为 `SEG_PENDING` 且精确保留偏移。
 
 > 原则：新增任何不依赖窗口句柄的解析、状态机或算法逻辑，都应暴露在 `src/util/` 或 `src/core/` 并在 `tests/test_core.c` 补充 `ASSERT_TRUE` 用例。
 
-## 2. 本地 HTTP 端到端自测（`tests/range_test_server.py`）
+## 2. 本地协议端到端自测（HTTP & eD2k）
 
 ```bat
 python tests\range_test_server.py --self-test build\test_core.exe
+python tests\ed2k_test_server.py --self-test build\test_core.exe
 ```
 
-脚本会在 `127.0.0.1` 随机端口启动本地多线程 HTTP 服务器（非对齐 ~4.01 MB 确定性负载 + SHA-256 校验），连续验证 3 个场景：
-1. **8 线程 Range 并发下载** (`/file.bin`, `206 Partial Content` + `Content-Disposition`) 字节级 SHA-256 一致。
-2. **下载中途暂停 + 冷重启恢复** (`--pause-resume`)：模拟销毁任务对象并重新加载 `.antmeta` 续传至完成，校验 SHA-256。
-3. **不支持 Range 的服务器降级** (`/no-range.bin`, `200 OK`)：自动降级为单流模式下载完整文件，校验 SHA-256。
+- `tests/range_test_server.py`：本地多线程 HTTP 服务器（~4.01 MB 确定性负载 + SHA-256 校验），验证 8 线程 Range 并发、暂停冷重启续传与单流降级 3 个场景。
+- `tests/ed2k_test_server.py`：本地 Mock eD2k TCP Server + 多 Peer 集群，验证 4 个场景：
+  1. 多 Peer 直连并发下载（MD4 + SHA-256 校验）；
+  2. eD2k 服务器寻源（`OP_LOGINREQUEST`/`OP_GETSOURCES`）+ 排队名次 + 暂停冷重启续传；
+  3. 篡改数据拦截（MD4 校验失败拒绝落盘）；
+  4. **8 线程综合回归压测**：严格单 IP 防重连（校验 0 违规）、长连接跨分片复用、乱序 10 KB 帧无空洞重组、中途断连平滑接管、永久排队 Peer 下 100% 瞬间唤醒不卡死。
 
 ## 3. Win32 GUI 与剪贴板自动化视觉验证技巧
 

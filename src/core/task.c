@@ -28,10 +28,27 @@ AntTask *ant_task_create(uint32_t id, const wchar_t *url, const wchar_t *save_di
     ant_wstrcpy(task->final_url, ANT_MAX_URL, url);
     ant_wstrcpy(task->save_dir, MAX_PATH, save_dir);
 
+    AntUriInfo uri_info;
+    if (ant_protocol_extract_uri_info(url, &uri_info)) {
+        task->protocol = uri_info.protocol;
+        if (uri_info.known_size > 0) {
+            task->total_size = uri_info.known_size;
+        }
+        if (uri_info.content_hash_len > 0 && uri_info.content_hash_len <= sizeof(task->content_hash)) {
+            memcpy(task->content_hash, uri_info.content_hash, uri_info.content_hash_len);
+            task->content_hash_len = uri_info.content_hash_len;
+        }
+    } else {
+        task->protocol = ANT_PROTO_HTTP;
+    }
+
     if (filename && filename[0] != L'\0') {
         ant_wstrcpy(task->filename, MAX_PATH, filename);
         ant_sanitize_filename(task->filename);
         task->custom_filename = true;
+    } else if (uri_info.filename[0] != L'\0') {
+        ant_wstrcpy(task->filename, MAX_PATH, uri_info.filename);
+        task->custom_filename = false;
     } else {
         ant_extract_filename_from_url(url, task->filename, MAX_PATH);
         task->custom_filename = false;
@@ -63,6 +80,10 @@ AntTask *ant_task_create(uint32_t id, const wchar_t *url, const wchar_t *save_di
 
 void ant_task_destroy(AntTask *task) {
     if (!task) return;
+    const AntProtocolHandler *h = ant_protocol_find_by_id(task->protocol);
+    if (h && h->cleanup_task_state) {
+        h->cleanup_task_state(task);
+    }
     ant_log_destroy(&task->log);
     DeleteCriticalSection(&task->lock);
     free(task);
@@ -92,6 +113,7 @@ void ant_task_capture_snapshot(AntTask *task, AntTaskSnapshot *out) {
 
     EnterCriticalSection(&task->lock);
     out->id = task->id;
+    out->protocol = task->protocol;
     ant_wstrcpy(out->url, ANT_MAX_URL, task->url);
     ant_wstrcpy(out->save_dir, MAX_PATH, task->save_dir);
     ant_wstrcpy(out->filename, MAX_PATH, task->filename);

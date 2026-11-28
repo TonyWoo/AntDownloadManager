@@ -1,7 +1,11 @@
 #include "common.h"
 #include "util/crc32.h"
+#include "util/md4.h"
+#include "util/ed2k_link.h"
 #include "util/url_parser.h"
 #include "util/i18n.h"
+#include "core/protocol.h"
+#include "core/proto_ed2k.h"
 #include "core/task.h"
 #include "core/storage.h"
 #include "core/engine.h"
@@ -250,6 +254,207 @@ static int run_download_cli(const char *url_a, const char *dir_a, int threads, b
     return rc;
 }
 
+static bool mock_bt_can_handle(const wchar_t *uri) {
+    return uri && _wcsnicmp(uri, L"magnet:?", 8) == 0;
+}
+
+static bool mock_bt_extract_info(const wchar_t *uri, AntUriInfo *out_info) {
+    if (!mock_bt_can_handle(uri) || !out_info) return false;
+    memset(out_info, 0, sizeof(*out_info));
+    out_info->protocol = ANT_PROTO_BT;
+    ant_wstrcpy(out_info->filename, MAX_PATH, L"magnet_payload.bin");
+    return true;
+}
+
+static void test_md4_and_ed2k_hash(void) {
+    uint8_t digest[16];
+    wchar_t hex[33];
+
+    /* RFC 1320 standard MD4 test vectors */
+    ant_md4_compute("", 0, digest);
+    ant_hex_encode(digest, 16, hex, 33);
+    ASSERT_TRUE(wcscmp(hex, L"31D6CFE0D16AE931B73C59D7E0C089C0") == 0, "MD4 empty string vector");
+
+    ant_md4_compute("a", 1, digest);
+    ant_hex_encode(digest, 16, hex, 33);
+    ASSERT_TRUE(wcscmp(hex, L"BDE52CB31DE33E46245E05FBDBD6FB24") == 0, "MD4 'a' vector");
+
+    ant_md4_compute("abc", 3, digest);
+    ant_hex_encode(digest, 16, hex, 33);
+    ASSERT_TRUE(wcscmp(hex, L"A448017AAF21D8525FC10AE87AA6729D") == 0, "MD4 'abc' vector");
+
+    ant_md4_compute("message digest", 14, digest);
+    ant_hex_encode(digest, 16, hex, 33);
+    ASSERT_TRUE(wcscmp(hex, L"D9130A8164549FE818874806E1C7014B") == 0, "MD4 'message digest' vector");
+
+    ant_md4_compute("abcdefghijklmnopqrstuvwxyz", 26, digest);
+    ant_hex_encode(digest, 16, hex, 33);
+    ASSERT_TRUE(wcscmp(hex, L"D79E1C308AA5BBCDEEA8ED63DF412DA9") == 0, "MD4 a-z vector");
+
+    uint8_t decoded[16];
+    ASSERT_TRUE(ant_hex_decode(L"d79e1c308aa5bbcdeea8ed63df412da9", decoded, 16), "hex decode lowercase");
+    ASSERT_TRUE(memcmp(decoded, digest, 16) == 0, "hex decode matches MD4 digest");
+    ASSERT_TRUE(!ant_hex_decode(L"ZZZZ", decoded, 16), "hex decode rejects invalid length/chars");
+
+    /* eD2k file hash round-trip on temp file */
+    wchar_t tmp_dir[MAX_PATH], tmp_file[MAX_PATH];
+    GetTempPathW(MAX_PATH, tmp_dir);
+    swprintf(tmp_file, MAX_PATH, L"%ls\\antget_md4_test.bin", tmp_dir);
+    HANDLE hf = CreateFileW(tmp_file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    ASSERT_TRUE(hf != INVALID_HANDLE_VALUE, "create temp file for eD2k MD4");
+    if (hf != INVALID_HANDLE_VALUE) {
+        const char *payload = "message digest";
+        DWORD wr = 0;
+        WriteFile(hf, payload, 14, &wr, NULL);
+        CloseHandle(hf);
+
+        uint8_t fhash[16];
+        ASSERT_TRUE(ant_ed2k_compute_file_hash(tmp_file, fhash), "compute eD2k file hash");
+        ant_hex_encode(fhash, 16, hex, 33);
+        ASSERT_TRUE(wcscmp(hex, L"D9130A8164549FE818874806E1C7014B") == 0, "eD2k file hash matches MD4");
+        DeleteFileW(tmp_file);
+    }
+}
+
+static void test_ed2k_link_and_protocol_registry(void) {
+    const wchar_t *sample =
+        L"ed2k://|file|%E6%B5%8B%E8%AF%95%E7%94%B5%E9%A9%B4.mkv|10485760|"
+        L"D9130A8164549FE818874806E1C7014B|h=ABCDEF123456|/|sources,127.0.0.1:4662,192.168.1.5:4663|server,127.0.0.1:4661|/";
+
+    ASSERT_TRUE(ant_is_ed2k_url(sample), "detect ed2k scheme");
+    ASSERT_TRUE(ant_is_supported_url(sample), "supported URL accepts ed2k");
+    ASSERT_TRUE(!ant_is_http_url(sample), "is_http_url still rejects ed2k");
+
+    AntEd2kLink link;
+    ASSERT_TRUE(ant_ed2k_parse_link(sample, &link), "parse full ed2k link");
+    ASSERT_TRUE(wcscmp(link.filename, L"测试电驴.mkv") == 0, "ed2k UTF-8 decoded filename");
+    ASSERT_TRUE(link.file_size == 10485760ULL, "ed2k exact byte size");
+    ASSERT_TRUE(wcscmp(link.aich_hash, L"ABCDEF123456") == 0, "ed2k AICH hash parsed");
+    ASSERT_TRUE(link.source_count == 2 && strcmp(link.sources[0].host, "127.0.0.1") == 0 && link.sources[0].port == 4662,
+                "ed2k embedded peer sources parsed");
+    ASSERT_TRUE(link.server_count == 1 && strcmp(link.servers[0].host, "127.0.0.1") == 0 && link.servers[0].port == 4661,
+                "ed2k embedded server parsed");
+
+    /* Invalid ed2k link rejections */
+    ASSERT_TRUE(!ant_ed2k_parse_link(L"ed2k://|file|bad.zip|0|D9130A8164549FE818874806E1C7014B|/", &link),
+                "reject zero-size ed2k link");
+    ASSERT_TRUE(!ant_ed2k_parse_link(L"ed2k://|file|bad.zip|1024|SHORT_HASH|/", &link),
+                "reject short hash ed2k link");
+
+    /* Clipboard + downloadable detection for ed2k */
+    wchar_t clip[ANT_MAX_URL];
+    ASSERT_TRUE(ant_extract_clipboard_url(sample, clip, ANT_MAX_URL), "clipboard accepts valid ed2k link");
+    ASSERT_TRUE(ant_is_downloadable_url(clip, ANT_DEFAULT_MONITOR_EXTS), "ed2k link is downloadable");
+
+    /* Universal protocol registry dispatch */
+    const AntProtocolHandler *h_http = ant_protocol_find_for_uri(L"https://example.com/a.zip");
+    const AntProtocolHandler *h_ed2k = ant_protocol_find_for_uri(sample);
+    ASSERT_TRUE(h_http && h_http->id == ANT_PROTO_HTTP, "protocol registry routes HTTPS to HTTP handler");
+    ASSERT_TRUE(h_ed2k && h_ed2k->id == ANT_PROTO_ED2K, "protocol registry routes ed2k:// to eD2k handler");
+
+    AntUriInfo info;
+    ASSERT_TRUE(ant_protocol_extract_uri_info(sample, &info), "extract_uri_info works for ed2k");
+    ASSERT_TRUE(info.protocol == ANT_PROTO_ED2K && info.known_size == 10485760ULL && info.content_hash_len == 16,
+                "extract_uri_info fills protocol, size, and 16-byte MD4");
+
+    /* Extensibility check: registering a future BitTorrent plugin works dynamically */
+    static const AntProtocolHandler mock_bt = {
+        .id = ANT_PROTO_BT,
+        .name = "BitTorrent",
+        .display_name = L"BT",
+        .capabilities = ANT_PROTO_CAP_RANGE | ANT_PROTO_CAP_P2P | ANT_PROTO_CAP_HASH_VERIFY | ANT_PROTO_CAP_MULTI_FILE,
+        .can_handle_uri = mock_bt_can_handle,
+        .extract_uri_info = mock_bt_extract_info
+    };
+    ASSERT_TRUE(ant_protocol_register(&mock_bt), "dynamic BT protocol plugin registration");
+    const AntProtocolHandler *h_bt = ant_protocol_find_for_uri(L"magnet:?xt=urn:btih:0123456789ABCDEF");
+    ASSERT_TRUE(h_bt && h_bt->id == ANT_PROTO_BT, "protocol registry routes magnet:? to registered BT plugin");
+}
+
+static void test_ed2k_peer_pool_and_coverage(void) {
+    /* 1. Exclusive peer lease prevents duplicate IP connections & enforces cooldown / death */
+    AntEd2kPeerPool pool;
+    ant_ed2k_pool_init(&pool);
+    ASSERT_TRUE(ant_ed2k_pool_lease(&pool, 0, 1000) == -2, "empty peer pool returns -2");
+
+    ASSERT_TRUE(ant_ed2k_pool_add(&pool, "10.0.0.1", 4662), "add peer 0");
+    ASSERT_TRUE(!ant_ed2k_pool_add(&pool, "10.0.0.1", 4662), "reject duplicate peer");
+    ASSERT_TRUE(ant_ed2k_pool_add(&pool, "10.0.0.2", 4662), "add peer 1");
+    ASSERT_TRUE(ant_ed2k_pool_add(&pool, "10.0.0.3", 4662), "add peer 2");
+    ASSERT_TRUE(pool.count == 3, "pool has 3 unique peers");
+
+    /* 4 workers competing for 3 peers -> 3 unique leases, 4th gets -1 (no duplicate IP!) */
+    int p0 = ant_ed2k_pool_lease(&pool, 0, 1000);
+    int p1 = ant_ed2k_pool_lease(&pool, 1, 1000);
+    int p2 = ant_ed2k_pool_lease(&pool, 2, 1000);
+    int p3 = ant_ed2k_pool_lease(&pool, 0, 1000);
+    ASSERT_TRUE(p0 == 0 && p1 == 1 && p2 == 2, "3 workers get 3 distinct exclusive peers");
+    ASSERT_TRUE(p3 == -1, "4th worker blocked from double-connecting same peer IP");
+
+    /* Transient failure puts peer 1 on 2000ms cooldown; immediately unavailable, recovers at t=3000 */
+    ant_ed2k_pool_release(&pool, p1, false, false, 1000);
+    ASSERT_TRUE(ant_ed2k_pool_lease(&pool, 1, 2500) == -1, "peer 1 still cooling down at t=2500");
+    int p1_again = ant_ed2k_pool_lease(&pool, 1, 3000);
+    ASSERT_TRUE(p1_again == 1, "peer 1 available again after cooldown expires");
+
+    /* Success resets fail_count to 0 and clears cooldown */
+    ant_ed2k_pool_release(&pool, p1_again, true, false, 3100);
+    ASSERT_TRUE(pool.fail_count[1] == 0 && !pool.dead[1], "success resets peer failure counter");
+
+    /* Permanent NOFIL marks peer 0 dead immediately */
+    ant_ed2k_pool_release(&pool, p0, false, true, 3200);
+    ASSERT_TRUE(pool.dead[0], "permanent_nofile marks peer dead");
+
+    /* Repeated failures (ED2K_MAX_PEER_FAILS) mark peer 2 dead */
+    ant_ed2k_pool_release(&pool, p2, false, false, 4000);
+    ULONGLONG t = 20000;
+    for (int f = 1; f < ED2K_MAX_PEER_FAILS; f++) {
+        int leased = ant_ed2k_pool_lease(&pool, 2, t);
+        ASSERT_TRUE(leased == 2 || leased == 1, "lease alive peer");
+        if (leased == 2) {
+            ant_ed2k_pool_release(&pool, 2, false, false, t);
+        } else {
+            ant_ed2k_pool_release(&pool, 1, false, true, t);
+            f--;
+        }
+        t += 20000;
+    }
+    ASSERT_TRUE(pool.dead[2], "peer 2 marked dead after ED2K_MAX_PEER_FAILS failures");
+    ant_ed2k_pool_release(&pool, 1, false, true, t);
+    ASSERT_TRUE(ant_ed2k_pool_lease(&pool, 0, t + 60000) == -2, "all peers dead returns -2");
+
+    /* 2. Out-of-order 10KB frame coverage & work-stealing clamp (hole-free verification) */
+    uint8_t cov[300];
+    memset(cov, 0, sizeof(cov));
+    uint64_t contig = 0, woff = 0;
+    size_t wlen = 0;
+
+    /* Frame 3 [1200..1300) arrives FIRST -> must NOT advance contig_len (prevents hole corruption!) */
+    uint64_t n1 = ant_ed2k_cov_apply(cov, 1000, 300, 1299, 1200, 1300, &contig, &woff, &wlen);
+    ASSERT_TRUE(n1 == 100 && woff == 1200 && wlen == 100 && contig == 0,
+                "out-of-order tail frame does not prematurely advance contiguous offset");
+
+    /* Duplicate frame [1200..1300) -> newly_covered == 0 (no double-counting!) */
+    uint64_t dup = ant_ed2k_cov_apply(cov, 1000, 300, 1299, 1200, 1300, &contig, &woff, &wlen);
+    ASSERT_TRUE(dup == 0 && contig == 0, "duplicate frame reports 0 newly covered bytes");
+
+    /* Frame 2 [1100..1200) arrives second -> still waiting on gap [1000..1100) */
+    uint64_t n2 = ant_ed2k_cov_apply(cov, 1000, 300, 1299, 1100, 1200, &contig, &woff, &wlen);
+    ASSERT_TRUE(n2 == 100 && contig == 0, "middle frame waits for leading gap");
+
+    /* Frame 1 [1000..1100) fills leading gap -> contig_len jumps straight to 300! */
+    uint64_t n3 = ant_ed2k_cov_apply(cov, 1000, 300, 1299, 1000, 1100, &contig, &woff, &wlen);
+    ASSERT_TRUE(n3 == 100 && woff == 1000 && wlen == 100 && contig == 300,
+                "filling leading gap advances contiguous offset across all 3 out-of-order frames");
+
+    /* Dynamic work-stealing clamp: live_end shrunk to 1049 -> frame [1000..1100) clamped to 50 bytes */
+    memset(cov, 0, sizeof(cov));
+    contig = 0;
+    uint64_t n4 = ant_ed2k_cov_apply(cov, 1000, 300, 1049, 1000, 1100, &contig, &woff, &wlen);
+    ASSERT_TRUE(n4 == 50 && woff == 1000 && wlen == 50 && contig == 50,
+                "frame clamped accurately to dynamically stolen segment live_end");
+}
+
 int main(int argc, char **argv) {
     if (argc >= 4 && strcmp(argv[1], "--download") == 0) {
         int threads = (argc >= 5) ? atoi(argv[4]) : 8;
@@ -259,6 +464,9 @@ int main(int argc, char **argv) {
 
     test_crc32();
     test_url_parser();
+    test_md4_and_ed2k_hash();
+    test_ed2k_link_and_protocol_registry();
+    test_ed2k_peer_pool_and_coverage();
     test_segment_init_and_steal();
     test_meta_roundtrip();
     test_i18n();
