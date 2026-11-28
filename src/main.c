@@ -11,14 +11,39 @@
 #include "ui/log_panel.h"
 #include "ui/drop_basket.h"
 #include "util/i18n.h"
+#include "util/url_parser.h"
 #include <ole2.h>
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR lpCmdLine, int nCmdShow) {
+    AntCmdLineOptions cmd;
+    memset(&cmd, 0, sizeof(cmd));
+    int argc = 0;
+    LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv) {
+        ant_parse_cmdline_args(argc, (const wchar_t *const *)argv, &cmd);
+        LocalFree(argv);
+    }
+
     HANDLE hMutex = CreateMutexW(NULL, TRUE, ANT_BRAND_MUTEX);
     if (hMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
         HWND hExisting = FindWindowW(ANT_MAIN_WND_CLASS, NULL);
         if (hExisting) {
-            PostMessageW(hExisting, WM_APP_SHOW_MAIN, 0, 0);
+            if (cmd.has_url) {
+                DWORD pid = 0;
+                GetWindowThreadProcessId(hExisting, &pid);
+                if (pid != 0) AllowSetForegroundWindow(pid);
+                COPYDATASTRUCT cds;
+                cds.dwData = ANT_COPYDATA_OPEN_URL;
+                cds.cbData = (DWORD)((wcslen(cmd.url) + 1) * sizeof(wchar_t));
+                cds.lpData = (PVOID)cmd.url;
+                DWORD_PTR res = 0;
+                if (!SendMessageTimeoutW(hExisting, WM_COPYDATA, 0, (LPARAM)&cds,
+                                         SMTO_ABORTIFHUNG, 5000, &res)) {
+                    PostMessageW(hExisting, WM_APP_SHOW_MAIN, 0, 0);
+                }
+            } else if (!cmd.start_minimized) {
+                PostMessageW(hExisting, WM_APP_SHOW_MAIN, 0, 0);
+            }
         }
         CloseHandle(hMutex);
         return 0;
@@ -34,8 +59,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR lpCmdLin
 
     ant_app_init(hInstance);
 
+    bool silent_start = cmd.start_minimized && !cmd.has_url;
     HWND hwndSplash = NULL;
-    if (g_app.show_splash) {
+    if (g_app.show_splash && !silent_start) {
         hwndSplash = ant_splash_create(hInstance);
     }
 
@@ -72,10 +98,20 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR lpCmdLin
         ant_splash_close(hwndSplash);
     }
 
-    ShowWindow(hwndMain, nCmdShow);
-    UpdateWindow(hwndMain);
+    if (!silent_start) {
+        ShowWindow(hwndMain, nCmdShow);
+        UpdateWindow(hwndMain);
+    }
     if (g_app.basket_visible && g_app.hwndBasket) {
         ShowWindow(g_app.hwndBasket, SW_SHOWNOACTIVATE);
+    }
+    if (cmd.has_url) {
+        size_t len = wcslen(cmd.url) + 1;
+        wchar_t *copy = (wchar_t *)malloc(len * sizeof(wchar_t));
+        if (copy) {
+            memcpy(copy, cmd.url, len * sizeof(wchar_t));
+            PostMessageW(hwndMain, WM_APP_OPEN_URL, 0, (LPARAM)copy);
+        }
     }
 
     /* Global keyboard accelerators: Ctrl+N (New Task), Ctrl+T (Toggle Theme), Ctrl+, (Settings) */

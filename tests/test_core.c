@@ -78,6 +78,52 @@ static void test_url_parser(void) {
                 "empty ext list still rejects .php webpage");
 }
 
+static void test_cmdline_parser(void) {
+    AntCmdLineOptions opt;
+
+    /* Empty command line */
+    const wchar_t *argv0[] = { L"AntGet.exe" };
+    ant_parse_cmdline_args(1, argv0, &opt);
+    ASSERT_TRUE(!opt.has_url && !opt.start_minimized, "empty cmdline has no url and not minimized");
+
+    /* Minimized flags (case-insensitive) */
+    const wchar_t *argv_min1[] = { L"AntGet.exe", L"--minimized" };
+    ant_parse_cmdline_args(2, argv_min1, &opt);
+    ASSERT_TRUE(!opt.has_url && opt.start_minimized, "--minimized sets start_minimized");
+
+    const wchar_t *argv_min2[] = { L"AntGet.exe", L"/MINIMIZED" };
+    ant_parse_cmdline_args(2, argv_min2, &opt);
+    ASSERT_TRUE(opt.start_minimized, "/MINIMIZED sets start_minimized");
+
+    const wchar_t *argv_min3[] = { L"AntGet.exe", L"-m" };
+    ant_parse_cmdline_args(2, argv_min3, &opt);
+    ASSERT_TRUE(opt.start_minimized, "-m sets start_minimized");
+
+    /* HTTP/HTTPS URL with surrounding quotes/whitespace */
+    const wchar_t *argv_http[] = { L"AntGet.exe", L"  \"https://cdn.example.com/release/AntGet.exe\"  " };
+    ant_parse_cmdline_args(2, argv_http, &opt);
+    ASSERT_TRUE(opt.has_url && wcscmp(opt.url, L"https://cdn.example.com/release/AntGet.exe") == 0,
+                "quoted https cmdline URL normalized");
+
+    /* Standard eD2k link */
+    const wchar_t *ed2k_std = L"ed2k://|file|demo.iso|1048576|31D6CFE0D16AE931B73C59D7E0C089C0|/";
+    const wchar_t *argv_ed2k[] = { L"AntGet.exe", ed2k_std };
+    ant_parse_cmdline_args(2, argv_ed2k, &opt);
+    ASSERT_TRUE(opt.has_url && wcscmp(opt.url, ed2k_std) == 0, "standard ed2k cmdline URL accepted");
+
+    /* Browser percent-encoded %7C pipes and extra trailing slash in eD2k protocol handoff */
+    const wchar_t *ed2k_enc = L"ed2k://%7Cfile%7Cdemo.iso%7C1048576%7C31D6CFE0D16AE931B73C59D7E0C089C0%7C//";
+    const wchar_t *argv_enc[] = { L"AntGet.exe", L"--minimized", ed2k_enc };
+    ant_parse_cmdline_args(3, argv_enc, &opt);
+    ASSERT_TRUE(opt.start_minimized && opt.has_url && wcscmp(opt.url, ed2k_std) == 0,
+                "browser %7C-encoded ed2k URL normalized alongside --minimized");
+
+    /* Unsupported/malformed arguments ignored */
+    const wchar_t *argv_bad[] = { L"AntGet.exe", L"ftp://example.com/a.zip", L"http://", L"not-a-url" };
+    ant_parse_cmdline_args(4, argv_bad, &opt);
+    ASSERT_TRUE(!opt.has_url && !opt.start_minimized, "unsupported/malformed cmdline args ignored");
+}
+
 static void test_segment_init_and_steal(void) {
     AntTask *t = ant_task_create(1, L"http://127.0.0.1/big.bin", L".", L"big.bin", 4, 0, NULL);
     ASSERT_TRUE(t != NULL, "task create");
@@ -464,6 +510,7 @@ int main(int argc, char **argv) {
 
     test_crc32();
     test_url_parser();
+    test_cmdline_parser();
     test_md4_and_ed2k_hash();
     test_ed2k_link_and_protocol_registry();
     test_ed2k_peer_pool_and_coverage();

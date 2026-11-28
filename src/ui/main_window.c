@@ -804,6 +804,9 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             st->last_clip_tick = GetTickCount();
             st->clipboard_listener_ok = AddClipboardFormatListener(hwnd) != FALSE;
 
+            /* Allow WM_COPYDATA from standard-integrity browsers if AntGet runs elevated */
+            ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, NULL);
+
             SetTimer(hwnd, TIMER_UI_REFRESH, ANT_UI_TIMER_MS, NULL);
             return 0;
         }
@@ -967,6 +970,44 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 ant_tray_show_context_menu(hwnd);
             }
             return 0;
+        case WM_COPYDATA: {
+            const COPYDATASTRUCT *cds = (const COPYDATASTRUCT *)lParam;
+            if (!cds || cds->dwData != ANT_COPYDATA_OPEN_URL ||
+                !cds->lpData || cds->cbData < sizeof(wchar_t) ||
+                cds->cbData > ANT_MAX_URL * sizeof(wchar_t) ||
+                (cds->cbData % sizeof(wchar_t)) != 0) {
+                return FALSE;
+            }
+            wchar_t raw[ANT_MAX_URL];
+            size_t wchars = cds->cbData / sizeof(wchar_t);
+            if (wchars >= ANT_MAX_URL) wchars = ANT_MAX_URL - 1;
+            memcpy(raw, cds->lpData, wchars * sizeof(wchar_t));
+            raw[wchars] = L'\0';
+
+            wchar_t norm[ANT_MAX_URL];
+            if (!ant_normalize_launch_url(raw, norm, ANT_MAX_URL)) {
+                return FALSE;
+            }
+            size_t len = wcslen(norm) + 1;
+            wchar_t *copy = (wchar_t *)malloc(len * sizeof(wchar_t));
+            if (!copy) return FALSE;
+            memcpy(copy, norm, len * sizeof(wchar_t));
+            if (!PostMessageW(hwnd, WM_APP_OPEN_URL, 0, (LPARAM)copy)) {
+                free(copy);
+                return FALSE;
+            }
+            return TRUE;
+        }
+        case WM_APP_OPEN_URL: {
+            wchar_t *launch_url = (wchar_t *)lParam;
+            if (launch_url) {
+                ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+                SetForegroundWindow(hwnd);
+                open_new_task_flow(hwnd, st, launch_url);
+                free(launch_url);
+            }
+            return 0;
+        }
         case WM_APP_SHOW_MAIN:
             ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
             SetForegroundWindow(hwnd);
