@@ -18,6 +18,7 @@ build\test_core.exe
 - `test_ed2k_peer_pool_and_coverage`：单 Peer 独占租约防重连冲突、指数冷却/永久失效状态机、乱序 10 KB 帧无空洞字节覆盖表、重复帧去重及动态分片窃取截断边界。
 - `test_segment_init_and_steal`：多段初始化与动态分片窃取边界连续性。
 - `test_meta_roundtrip`：`.antmeta` 原子保存、CRC32 校验、冷加载后 `SEG_ACTIVE` 重置为 `SEG_PENDING` 且精确保留偏移。
+- `test_i18n`：中英文全量文案表非空完整性与语言码解析。
 
 > 原则：新增任何不依赖窗口句柄的解析、状态机或算法逻辑，都应暴露在 `src/util/` 或 `src/core/` 并在 `tests/test_core.c` 补充 `ASSERT_TRUE` 用例。
 
@@ -46,5 +47,6 @@ python tests\ed2k_test_server.py --self-test build\test_core.exe
   - 触发命令 (`PostMessageW(hwndMain, WM_COMMAND, id, 0)`)：
     - 浅色 / 深色主题：`1204` (`IDM_VIEW_THEME_LIGHT`) / `1205` (`IDM_VIEW_THEME_DARK`)
     - 打开偏好设置：`1251` (`IDM_TOOLS_SETTINGS`)
+    - 打开关于窗口：`1301` (`IDM_HELP_ABOUT`)
     - 安全退出：`1002` (`IDM_FILE_EXIT`)
   - 剪贴板联调顺序：先写入普通文本再启动程序 → 验证启动不误弹 → 写入 `https://example.com/index.html` 验证被忽略 → 写入 `https://cdn.example.com/demo.zip` 验证自动弹出 `AntNewTaskDialogClass` 并核验 `IDC_NEW_URL (2201)` 与 `IDC_NEW_FILENAME (2204)` 文本 → 测试结束后清空剪贴板并发送 `IDM_FILE_EXIT` 正常退出。

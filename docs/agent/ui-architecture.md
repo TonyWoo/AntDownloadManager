@@ -21,8 +21,9 @@
 | `ANT_THREAD_VIEW_CLASS` (`AntThreadViewCtrl`) | `thread_view_ctrl.c` | 1~16 线程独立进度卡片 |
 | `ANT_SPEED_GRAPH_CLASS` (`AntSpeedGraphCtrl`) | `speed_graph_ctrl.c` | 60 秒渐变面积速度波形图 |
 | `ANT_LOG_PANEL_CLASS` (`AntLogPanelCtrl`) | `log_panel.c` | 可按线程过滤的通信/引擎日志面板 |
-| `ANT_BASKET_CLASS` (`AntDropBasketWnd`) | `drop_basket.c` | 桌面悬浮蚂蚁篮，纯 C COM `IDropTarget` 接收拖放 URL |
+| `ANT_BASKET_CLASS` (`AntDropBasketWnd`) | `drop_basket.c` | 桌面悬浮蚂蚁篮，纯 C COM `IDropTarget` 接收多协议 URL 拖放 |
 | `AntNewTaskDialogClass` / `AntSettingsDialogClass` | `new_task_dlg.c`, `settings_dlg.c` | 模态自绘风格对话框（支持 `ESC` 关闭） |
+| `ANT_ABOUT_DLG_CLASS` (`AntAboutDialogClass`) | `about_dlg.c` | 双主题关于窗口，左侧展示 124px（按 DPI 缩放）高清 Logo 与径向光晕，支持 `Enter`/`ESC` 关闭 |
 
 ## 2. 自定义消息与资源 ID 约定
 
@@ -56,4 +57,10 @@
   1. **启动快照**：`WM_CREATE` 记录当前 `GetClipboardSequenceNumber()` 与现有剪贴板 URL，防止启动时对旧剪贴板内容误弹窗。
   2. **120ms 防抖**：`WM_CLIPBOARDUPDATE` 启动/重置 `TIMER_CLIPBOARD_CHECK`（120ms），规避浏览器单次复制触发多次写入及剪贴板锁短暂占用。
   3. **自复制与重复抑制**：`IDM_TASK_COPY_URL` 写入剪贴板前记录 `ignore_clip_url`；3 秒内相同 URL 不重复弹窗。
-  4. **模态重入保护与后台置顶**：通过 `st->modal_open` 防止嵌套弹窗；剪贴板触发调用 `ant_show_new_task_dialog_ex(..., true, ...)`，当主窗口隐藏在托盘或最小化时，弹窗以 `owner = NULL` + `WS_EX_TOPMOST` 在屏幕居中置顶，避免把主窗口强行拉到浏览器上方。
+  4. **模态重入保护与后台置顶**：通过 `st->modal_open` 防止嵌套弹窗（覆盖新建、设置与关于对话框）；剪贴板触发调用 `ant_show_new_task_dialog_ex(..., true, ...)`，当主窗口隐藏在托盘或最小化时，弹窗以 `owner = NULL` + `WS_EX_TOPMOST` 在屏幕居中置顶，避免把主窗口强行拉到浏览器上方。
+
+## 6. 中英文国际化（`src/util/i18n.[ch]`）
+
+- 所有面向用户的字符串枚举定义在 `AntStrId`（`src/util/i18n.h`），中英文表 (`g_strings_zh` / `g_strings_en`) 同步维护在 `src/util/i18n.c`，通过 `ant_tr(id)` 获取当前语言文本。
+- 品牌名、版本号文案一律通过 `res/app_brand.h` 宏（`ANT_BRAND_EN` / `ANT_BRAND_ZH` / `ANT_BRAND_VERSION`）在编译期与宽字符串字面量拼接，禁止硬编码应用名。
+- 切换语言（菜单 `IDM_VIEW_LANG_ZH (1208)` / `IDM_VIEW_LANG_EN (1209)` 或偏好设置）会持久化到 `settings.ini` 并触发 `main_window.c:apply_language_to_all()` 实时刷新全部标题、工具栏、侧边栏、托盘与子控件。

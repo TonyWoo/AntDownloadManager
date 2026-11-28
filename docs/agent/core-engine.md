@@ -8,7 +8,7 @@
 - `src/core/task.[ch]`：`AntTask` 协议无关核心数据结构（含 `protocol`、`content_hash[32]`、`proto_ctx`）、状态枚举、路径构建 (`ant_task_rebuild_paths`) 与 UI 快照捕获 (`ant_task_capture_snapshot`)。
 - `src/core/engine.[ch]`：协议无关任务协调入口、初始分段 (`ant_engine_init_segments`)、动态分片窃取 (`ant_engine_acquire_segment_locked`) 及多态暂停/中止分发。
 - `src/core/proto_http.c` + `src/core/http_client.[ch]`：HTTP/HTTPS 协议插件（全局 WinHTTP 会话管理、HEAD/Range 探测、多线程分段流式下载与单任务限速）。
-- `src/core/proto_ed2k.c`：纯 C Winsock2 (`ws2_32.dll`) eD2k 协议插件（内置源 + eD2k Server `OP_LOGINREQUEST`/`OP_GETSOURCES` 寻源、多 Peer 并发 `OP_REQUESTPARTS`/`OP_SENDINGPART` 分块拉取、排队名次 `OP_QUEUERANKING`、毫秒级关闭套接字中止、完成前 9.28 MiB MD4 校验）。
+- `src/core/proto_ed2k.[ch]`：纯 C Winsock2 (`ws2_32.dll`) eD2k 协议插件（详见 [protocol-plugins.md](protocol-plugins.md)）。
 - `src/core/storage.[ch]`：`.antpart` 预分配、`.antmeta` CRC32 原子持久化、`tasks.dat` 任务列表读写、应用目录与默认下载目录解析。
 - `src/core/speed_meter.[ch]`：滑动窗口速度统计与 60 秒历史采样。
 - `src/util/md4.[ch]` & `src/util/ed2k_link.[ch]`：纯 C RFC 1320 MD4、eD2k 多分片根哈希计算与 `ed2k://|file|...` 链接解析。
@@ -19,11 +19,11 @@
 每个运行中的 `AntTask` 由 **1 个调度线程** + **1~16 个工作线程**构成：
 
 1. **锁顺序与禁止持锁阻塞**：
-   - `task->lock`（`CRITICAL_SECTION`）仅用于保护内存字段（`status`、`segments[]`、`threads[]`、`hProbeRequest`、`threads[i].hRequest` 等）。
-   - **禁止**在持有 `task->lock` 时执行磁盘 I/O、网络 I/O、`WaitForSingleObject` 或 `WinHttpCloseHandle`。
-2. **毫秒级暂停/中止机制（`ant_engine_pause_task`）**：
-   - 先设置 `InterlockedExchange(&task->cancel_flag, 1)`，在 `task->lock` 内将 `hProbeRequest` 与所有 `threads[i].hRequest` 拷贝到局部数组并置 `NULL`。
-   - **解锁后**逐个调用 `WinHttpCloseHandle()`，以立即唤醒阻塞在 `WinHttpSendRequest` / `WinHttpReadData` 中的工作线程，避免死锁。
+   - `task->lock`（`CRITICAL_SECTION`）仅用于保护内存字段（`status`、`segments[]`、`threads[]`、`hProbeRequest`、`threads[i].hRequest`、协议私有 `proto_ctx` 中的套接字/Peer 池等）。
+   - **禁止**在持有 `task->lock` 时执行磁盘 I/O、网络 I/O、`WaitForSingleObject`、`WinHttpCloseHandle` 或 `closesocket`。
+2. **多态毫秒级暂停/中止机制（`ant_engine_pause_task`）**：
+   - 先设置 `TASK_PAUSING` 与 `InterlockedExchange(&task->cancel_flag, 1)`，随后分派给对应协议插件的 `handler->abort_task(task)`。
+   - 各插件在 `task->lock` 内拷贝活动句柄/套接字到局部数组并置空，**解锁后**逐个关闭（HTTP 调用 `WinHttpCloseHandle`，eD2k 调用 `shutdown` + `closesocket`），立即唤醒阻塞中的工作线程，避免死锁。
 3. **无锁并发写盘**：
    - 每个工作线程独立 `CreateFileW(task->part_path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, ...)` 并通过 `SetFilePointerEx` 写入互不重叠的字节区间（每线程 64 KB 写缓冲 `ANT_WRITE_BUF_SIZE`）。
 4. **动态分片窃取（Work Stealing）**：
@@ -43,10 +43,11 @@
 
 > 注意：`[Clipboard] Extensions` 使用哨兵值 `"__ANT_DEFAULT__"` 区分「从未配置过（使用 `ANT_DEFAULT_MONITOR_EXTS`）」与「用户刻意清空（监控所有非网页直链）」。
 
-## 4. 剪贴板 URL 与可下载文件识别规则
+## 4. 多协议 URL 与剪贴板可下载文件识别规则
 
-- `ant_extract_clipboard_url`：剔除首尾空白；**拒绝多行文本**（避免复制文章/代码段误触发）；拒绝内含空格；需通过 `WinHttpCrackUrl` 校验且主机名含 `.` 或为 `localhost`。
+- `ant_is_supported_url`：接受有效 `http://`/`https://` 及通过 `ant_ed2k_parse_link()` 校验的 `ed2k://|file|...` 链接（新建任务弹窗与悬浮蚂蚁篮统一调用）。
+- `ant_extract_clipboard_url`：剔除首尾空白；**拒绝多行文本**（避免复制文章/代码段误触发）；HTTP 链接拒绝内含空格并需通过 `WinHttpCrackUrl` 校验（主机名含 `.` 或为 `localhost`）；`ed2k://` 链接需通过 `ant_ed2k_parse_link()` 校验。
 - `ant_is_downloadable_url`：
-  1. 提取路径末段扩展名（URL 解码后）与 `ext_list`（支持 `, ; | 空格` 分隔及可选前导 `.`）不区分大小写比对。
-  2. 若路径无匹配扩展名，继续解析常见下载查询参数（`file`, `filename`, `name`, `download`, `dl`, `attname`, `response-content-disposition`, `rscd`），兼容 S3/OSS 签名下载链接。
+  1. 有效 `ed2k://|file|...` 链接直接判定为可下载文件。
+  2. HTTP/HTTPS 链接提取路径末段扩展名（URL 解码后）与 `ext_list`（支持 `, ; | 空格` 分隔及可选前导 `.`）不区分大小写比对；若路径无匹配，继续解析下载查询参数（`file`, `filename`, `name`, `download`, `dl`, `attname`, `response-content-disposition`, `rscd`），兼容 S3/OSS 签名链接。
   3. 若 `ext_list` 为空，则匹配除常见网页/脚本后缀（`html/htm/php/asp/aspx/jsp/cgi/css/js` 等）外的所有文件后缀。
