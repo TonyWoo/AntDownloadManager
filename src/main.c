@@ -1,6 +1,7 @@
 #include "common.h"
 #include "app.h"
 #include "resource.h"
+#include "core/updater.h"
 #include "ui/main_window.h"
 #include "ui/splash_wnd.h"
 #include "ui/sidebar_ctrl.h"
@@ -14,7 +15,35 @@
 #include <ole2.h>
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR lpCmdLine, int nCmdShow) {
+    bool launched_after_update = false;
+    int argc = 0;
+    LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv) {
+        if (argc >= 4 && wcscmp(argv[1], L"--apply-update") == 0) {
+            DWORD old_pid = (DWORD)_wtol(argv[2]);
+            int rc = ant_updater_run_apply_mode(old_pid, argv[3]);
+            LocalFree(argv);
+            return rc;
+        }
+        if (argc >= 5 && wcscmp(argv[1], L"--cleanup-update") == 0) {
+            DWORD helper_pid = (DWORD)_wtol(argv[2]);
+            ant_updater_run_cleanup_mode(helper_pid, argv[3], argv[4]);
+            launched_after_update = true;
+        }
+        LocalFree(argv);
+    }
+
     HANDLE hMutex = CreateMutexW(NULL, TRUE, ANT_BRAND_MUTEX);
+    if (launched_after_update && hMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
+        for (int attempt = 0; attempt < 20; attempt++) {
+            CloseHandle(hMutex);
+            Sleep(100);
+            hMutex = CreateMutexW(NULL, TRUE, ANT_BRAND_MUTEX);
+            if (!hMutex || GetLastError() != ERROR_ALREADY_EXISTS) {
+                break;
+            }
+        }
+    }
     if (hMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
         HWND hExisting = FindWindowW(ANT_MAIN_WND_CLASS, NULL);
         if (hExisting) {

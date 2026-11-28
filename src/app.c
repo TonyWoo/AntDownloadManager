@@ -53,6 +53,9 @@ void ant_app_load_settings(void) {
     } else {
         ant_wstrcpy(g_app.clipboard_exts, 512, buf);
     }
+
+    g_app.auto_check_update = GetPrivateProfileIntW(L"Update", L"AutoCheck", 1, ini) != 0;
+    GetPrivateProfileStringW(L"Update", L"SkipVersion", L"", g_app.skip_update_version, 64, ini);
 }
 
 void ant_app_save_settings(void) {
@@ -71,6 +74,9 @@ void ant_app_save_settings(void) {
 
     WritePrivateProfileStringW(L"Clipboard", L"Enabled", g_app.clipboard_monitor ? L"1" : L"0", ini);
     WritePrivateProfileStringW(L"Clipboard", L"Extensions", g_app.clipboard_exts, ini);
+
+    WritePrivateProfileStringW(L"Update", L"AutoCheck", g_app.auto_check_update ? L"1" : L"0", ini);
+    WritePrivateProfileStringW(L"Update", L"SkipVersion", g_app.skip_update_version, ini);
 }
 
 void ant_app_init(HINSTANCE hInst) {
@@ -82,6 +88,7 @@ void ant_app_init(HINSTANCE hInst) {
     g_app.basket_topmost = true;
     g_app.clipboard_monitor = true;
     g_app.show_splash = true;
+    g_app.auto_check_update = true;
     g_app.current_category = CAT_ALL;
     ant_wstrcpy(g_app.clipboard_exts, 512, ANT_DEFAULT_MONITOR_EXTS);
 

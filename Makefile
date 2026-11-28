@@ -13,6 +13,7 @@ LIBS    := -lwinhttp -lws2_32 -lcomctl32 -lcomdlg32 -lshell32 -lole32 -luuid -lg
 CORE_SRCS := \
 	src/util/crc32.c \
 	src/util/md4.c \
+	src/util/sha256.c \
 	src/util/ed2k_link.c \
 	src/util/url_parser.c \
 	src/util/ring_log.c \
@@ -24,7 +25,8 @@ CORE_SRCS := \
 	src/core/http_client.c \
 	src/core/proto_http.c \
 	src/core/proto_ed2k.c \
-	src/core/engine.c
+	src/core/engine.c \
+	src/core/updater.c
 
 UI_SRCS := \
 	src/main.c \
@@ -40,6 +42,7 @@ UI_SRCS := \
 	src/ui/new_task_dlg.c \
 	src/ui/settings_dlg.c \
 	src/ui/about_dlg.c \
+	src/ui/update_dlg.c \
 	src/ui/splash_wnd.c \
 	src/ui/tray_icon.c \
 	src/ui/drop_basket.c \

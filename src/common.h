@@ -45,10 +45,13 @@
 #define ANT_UI_TIMER_MS         150                  /* 150ms UI refresh cadence */
 
 /* Custom Application Window Messages */
-#define WM_APP_TASK_EVENT       (WM_APP + 1)
-#define WM_APP_TRAY_ICON        (WM_APP + 2)
-#define WM_APP_BASKET_DROP      (WM_APP + 3)
-#define WM_APP_SHOW_MAIN        (WM_APP + 4)
+#define WM_APP_TASK_EVENT         (WM_APP + 1)
+#define WM_APP_TRAY_ICON          (WM_APP + 2)
+#define WM_APP_BASKET_DROP        (WM_APP + 3)
+#define WM_APP_SHOW_MAIN          (WM_APP + 4)
+#define WM_APP_UPDATE_CHECK_DONE  (WM_APP + 5)
+#define WM_APP_UPDATE_DL_PROGRESS (WM_APP + 6)
+#define WM_APP_UPDATE_DL_DONE     (WM_APP + 7)
 
 /* Task Event Sub-codes (wParam of WM_APP_TASK_EVENT) */
 #define ANT_EVT_STATE_CHANGED   1

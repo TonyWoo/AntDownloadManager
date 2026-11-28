@@ -2,12 +2,16 @@
 #include "ui/theme.h"
 #include "ui/gfx.h"
 #include "app.h"
+#include "resource.h"
 #include "util/i18n.h"
 
 typedef struct {
     HWND hwndOk;
+    HWND hwndCheckUpdate;
     float scale;
     bool ok_hover;
+    bool upd_hover;
+    bool request_check_update;
     bool done;
 } AboutDlgState;
 
@@ -18,9 +22,11 @@ static int spx(float scale, float v) {
 static LRESULT CALLBACK ok_btn_subproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
                                        UINT_PTR uIdSubclass, DWORD_PTR dwRefData) {
     AboutDlgState *st = (AboutDlgState *)dwRefData;
+    bool is_ok = (st && hwnd == st->hwndOk);
     if (msg == WM_MOUSEMOVE) {
-        if (st && !st->ok_hover) {
-            st->ok_hover = true;
+        bool *flag = is_ok ? &st->ok_hover : &st->upd_hover;
+        if (st && !(*flag)) {
+            *flag = true;
             TRACKMOUSEEVENT tme;
             memset(&tme, 0, sizeof(tme));
             tme.cbSize = sizeof(tme);
@@ -30,10 +36,14 @@ static LRESULT CALLBACK ok_btn_subproc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
             InvalidateRect(hwnd, NULL, FALSE);
         }
     } else if (msg == WM_MOUSELEAVE) {
-        if (st && st->ok_hover) {
-            st->ok_hover = false;
+        bool *flag = is_ok ? &st->ok_hover : &st->upd_hover;
+        if (st && *flag) {
+            *flag = false;
             InvalidateRect(hwnd, NULL, FALSE);
         }
+    } else if (msg == WM_SETCURSOR) {
+        SetCursor(LoadCursorW(NULL, IDC_HAND));
+        return TRUE;
     } else if (msg == WM_NCDESTROY) {
         RemoveWindowSubclass(hwnd, ok_btn_subproc, uIdSubclass);
     }
@@ -59,9 +69,18 @@ static LRESULT CALLBACK about_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LP
 
             int footer_h = spx(s, 54.0f);
             int btn_w = spx(s, 96.0f);
+            int upd_w = spx(s, (ant_i18n_get_lang() == ANT_LANG_EN_US) ? 114.0f : 96.0f);
             int btn_h = spx(s, 32.0f);
             int btn_x = w - spx(s, 22.0f) - btn_w;
+            int upd_x = btn_x - spx(s, 10.0f) - upd_w;
             int btn_y = h - footer_h + (footer_h - btn_h) / 2;
+
+            st->hwndCheckUpdate = CreateWindowExW(0, L"BUTTON", ant_tr(STR_ABOUT_BTN_CHECK_UPDATE),
+                                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+                                                  upd_x, btn_y, upd_w, btn_h,
+                                                  hwnd, (HMENU)IDC_ABOUT_CHECK_UPDATE, g_app.hInstance, NULL);
+            SendMessageW(st->hwndCheckUpdate, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
+            SetWindowSubclass(st->hwndCheckUpdate, ok_btn_subproc, 1, (DWORD_PTR)st);
 
             const wchar_t *ok_label = (ant_i18n_get_lang() == ANT_LANG_EN_US) ? L"OK" : L"确定";
             st->hwndOk = CreateWindowExW(0, L"BUTTON", ok_label,
@@ -172,9 +191,9 @@ static LRESULT CALLBACK about_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 /* Footer left metadata text */
                 SelectObject(memDC, g_app.hFontSmall);
                 SetTextColor(memDC, c->text_muted);
-                RECT rcMeta = { spx(s, 24.0f), h - footer_h, w - spx(s, 140.0f), h };
-                DrawTextW(memDC, L"Pure C11  \x00B7  Native Win32  \x00B7  GDI+ Accelerated",
-                          -1, &rcMeta, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                RECT rcMeta = { spx(s, 24.0f), h - footer_h, w - spx(s, 256.0f), h };
+                DrawTextW(memDC, L"Pure C11  \x00B7  Native Win32  \x00B7  GDI+",
+                          -1, &rcMeta, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
                 SelectObject(memDC, oldFont);
 
                 BitBlt(hdc, 0, 0, w, h, memDC, 0, 0, SRCCOPY);
@@ -187,11 +206,15 @@ static LRESULT CALLBACK about_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LP
         }
         case WM_DRAWITEM: {
             DRAWITEMSTRUCT *dis = (DRAWITEMSTRUCT *)lParam;
-            if (dis && dis->CtlID == IDOK && st) {
+            if (dis && (dis->CtlID == IDOK || dis->CtlID == IDC_ABOUT_CHECK_UPDATE) && st) {
                 const AntThemeColors *c = ant_theme_colors();
+                bool is_ok = (dis->CtlID == IDOK);
                 bool pressed = (dis->itemState & ODS_SELECTED) != 0;
-                COLORREF bg = pressed ? c->accent_hover : (st->ok_hover ? c->accent_hover : c->accent);
-                COLORREF bd = c->accent;
+                bool hover = is_ok ? st->ok_hover : st->upd_hover;
+                COLORREF bg = is_ok ? (pressed || hover ? c->accent_hover : c->accent)
+                                    : (pressed ? c->btn_pressed : (hover ? c->btn_hover : c->btn_bg));
+                COLORREF bd = is_ok ? c->accent : c->btn_border;
+                COLORREF fg = is_ok ? c->accent_text : c->text_primary;
 
                 /* Clear button corners to footer bg first */
                 HBRUSH brF = CreateSolidBrush(c->bg_toolbar);
@@ -200,11 +223,11 @@ static LRESULT CALLBACK about_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LP
 
                 ant_gfx_round_rect(dis->hDC, dis->rcItem, 6.0f * st->scale, bg, bd, 1.0f);
 
-                wchar_t txt[32] = {0};
-                GetWindowTextW(dis->hwndItem, txt, 32);
+                wchar_t txt[64] = {0};
+                GetWindowTextW(dis->hwndItem, txt, 64);
                 SetBkMode(dis->hDC, TRANSPARENT);
-                SetTextColor(dis->hDC, c->accent_text);
-                HGDIOBJ oldF = SelectObject(dis->hDC, g_app.hFontBold);
+                SetTextColor(dis->hDC, fg);
+                HGDIOBJ oldF = SelectObject(dis->hDC, is_ok ? g_app.hFontBold : g_app.hFontUI);
                 DrawTextW(dis->hDC, txt, -1, &dis->rcItem, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 SelectObject(dis->hDC, oldF);
                 return TRUE;
@@ -213,6 +236,14 @@ static LRESULT CALLBACK about_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LP
         }
         case WM_COMMAND: {
             int id = LOWORD(wParam);
+            if (id == IDC_ABOUT_CHECK_UPDATE) {
+                if (st) {
+                    st->request_check_update = true;
+                    st->done = true;
+                }
+                DestroyWindow(hwnd);
+                return 0;
+            }
             if (id == IDOK || id == IDCANCEL) {
                 if (st) st->done = true;
                 DestroyWindow(hwnd);
@@ -294,6 +325,9 @@ void ant_show_about_dialog(HWND hwndParent) {
         EnableWindow(hwndParent, TRUE);
         if (IsWindowVisible(hwndParent) && !IsIconic(hwndParent)) {
             SetForegroundWindow(hwndParent);
+        }
+        if (st.request_check_update) {
+            PostMessageW(hwndParent, WM_COMMAND, IDM_HELP_CHECK_UPDATE, 0);
         }
     }
 }

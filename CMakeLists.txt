@@ -10,6 +10,7 @@ set(APP_SOURCES
     src/app.c
     src/util/crc32.c
     src/util/md4.c
+    src/util/sha256.c
     src/util/ed2k_link.c
     src/util/url_parser.c
     src/util/ring_log.c
@@ -22,6 +23,7 @@ set(APP_SOURCES
     src/core/proto_http.c
     src/core/proto_ed2k.c
     src/core/engine.c
+    src/core/updater.c
     src/ui/gfx.c
     src/ui/theme.c
     src/ui/sidebar_ctrl.c
@@ -33,6 +35,7 @@ set(APP_SOURCES
     src/ui/new_task_dlg.c
     src/ui/settings_dlg.c
     src/ui/about_dlg.c
+    src/ui/update_dlg.c
     src/ui/splash_wnd.c
     src/ui/tray_icon.c
     src/ui/drop_basket.c
@@ -71,6 +74,7 @@ add_executable(test_core
     tests/test_core.c
     src/util/crc32.c
     src/util/md4.c
+    src/util/sha256.c
     src/util/ed2k_link.c
     src/util/url_parser.c
     src/util/ring_log.c
@@ -83,6 +87,7 @@ add_executable(test_core
     src/core/proto_http.c
     src/core/proto_ed2k.c
     src/core/engine.c
+    src/core/updater.c
 )
 target_include_directories(test_core PRIVATE src res)
 target_compile_definitions(test_core PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0601)

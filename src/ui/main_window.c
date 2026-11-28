@@ -6,6 +6,7 @@
 #include "resource.h"
 #include "core/engine.h"
 #include "core/storage.h"
+#include "core/updater.h"
 #include "ui/task_list.h"
 #include "ui/block_map_ctrl.h"
 #include "ui/thread_view_ctrl.h"
@@ -14,6 +15,7 @@
 #include "ui/new_task_dlg.h"
 #include "ui/settings_dlg.h"
 #include "ui/about_dlg.h"
+#include "ui/update_dlg.h"
 #include "ui/tray_icon.h"
 #include "ui/drop_basket.h"
 #include "util/url_parser.h"
@@ -21,6 +23,7 @@
 
 #define TIMER_UI_REFRESH      101
 #define TIMER_CLIPBOARD_CHECK 102
+#define TIMER_AUTO_UPDATE     103
 #define TOOLBAR_H        48
 #define LEFT_SIDEBAR_W   178
 #define SPLITTER_H       8
@@ -336,6 +339,7 @@ static void show_app_popup_menu(HWND hwnd, HWND hwndBtn) {
     AppendMenuW(hMenu, MF_STRING, IDM_TOOLS_SETTINGS, ant_tr(STR_MENU_SETTINGS_ACCEL));
 
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(hMenu, MF_STRING, IDM_HELP_CHECK_UPDATE, ant_tr(STR_MENU_CHECK_UPDATE));
     AppendMenuW(hMenu, MF_STRING, IDM_HELP_ABOUT, ant_tr(STR_MENU_ABOUT));
     AppendMenuW(hMenu, MF_STRING, IDM_FILE_EXIT, ant_tr(STR_MENU_EXIT));
 
@@ -805,6 +809,9 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             st->clipboard_listener_ok = AddClipboardFormatListener(hwnd) != FALSE;
 
             SetTimer(hwnd, TIMER_UI_REFRESH, ANT_UI_TIMER_MS, NULL);
+            if (g_app.auto_check_update) {
+                SetTimer(hwnd, TIMER_AUTO_UPDATE, 3500, NULL);
+            }
             return 0;
         }
         case WM_GETMINMAXINFO: {
@@ -944,8 +951,34 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             } else if (wParam == TIMER_CLIPBOARD_CHECK && st) {
                 KillTimer(hwnd, TIMER_CLIPBOARD_CHECK);
                 handle_clipboard_check(hwnd, st);
+            } else if (wParam == TIMER_AUTO_UPDATE && st) {
+                KillTimer(hwnd, TIMER_AUTO_UPDATE);
+                if (g_app.auto_check_update && !g_app.exiting) {
+                    ant_updater_check_async(hwnd, NULL, true);
+                }
             }
             return 0;
+        case WM_APP_UPDATE_CHECK_DONE: {
+            bool silent = (wParam != 0);
+            AntUpdateCheckResult *res = (AntUpdateCheckResult *)lParam;
+            if (res && silent && st && !g_app.exiting && !st->modal_open &&
+                res->error == ANT_UPD_OK && res->has_update) {
+                bool skipped = (g_app.skip_update_version[0] != L'\0' &&
+                                _wcsicmp(g_app.skip_update_version, res->info.tag_name) == 0);
+                if (!skipped) {
+                    st->modal_open = true;
+                    bool apply_started = ant_show_update_dialog_result(hwnd, &res->info);
+                    st->modal_open = false;
+                    st->last_clip_seq = GetClipboardSequenceNumber();
+                    if (apply_started) {
+                        g_app.exiting = true;
+                        DestroyWindow(hwnd);
+                    }
+                }
+            }
+            free(res);
+            return 0;
+        }
         case WM_APP_TASK_EVENT: {
             if (!st) return 0;
             uint32_t tid = (uint32_t)lParam;
@@ -1130,6 +1163,18 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                     ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
                     SetForegroundWindow(hwnd);
                     break;
+                case IDM_HELP_CHECK_UPDATE:
+                    if (!st->modal_open) {
+                        st->modal_open = true;
+                        bool apply_started = ant_show_update_dialog_check(hwnd);
+                        st->modal_open = false;
+                        st->last_clip_seq = GetClipboardSequenceNumber();
+                        if (apply_started) {
+                            g_app.exiting = true;
+                            DestroyWindow(hwnd);
+                        }
+                    }
+                    break;
                 case IDM_HELP_ABOUT:
                     if (!st->modal_open) {
                         st->modal_open = true;
@@ -1160,6 +1205,7 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         case WM_DESTROY:
             KillTimer(hwnd, TIMER_UI_REFRESH);
             KillTimer(hwnd, TIMER_CLIPBOARD_CHECK);
+            KillTimer(hwnd, TIMER_AUTO_UPDATE);
             if (st && st->clipboard_listener_ok) {
                 RemoveClipboardFormatListener(hwnd);
                 st->clipboard_listener_ok = false;
