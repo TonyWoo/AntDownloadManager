@@ -1,16 +1,24 @@
-name: Build
+name: Build & Package
 
 on:
   push:
     branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Optional package version override (defaults to res/app_brand.h)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
 
 jobs:
   build:
     runs-on: windows-latest
-    defaults:
-      run:
-        shell: msys2 {0}
     steps:
       - uses: actions/checkout@v4
 
@@ -22,14 +30,120 @@ jobs:
           install: mingw-w64-x86_64-gcc mingw-w64-x86_64-make
 
       - name: Build AntGet.exe
+        shell: msys2 {0}
         run: mingw32-make -j2
 
-      - name: Upload artifact
+      - name: Run core unit tests
+        shell: msys2 {0}
+        run: mingw32-make test
+
+      - name: Run HTTP, eD2k & Auto-Update E2E self-tests
+        shell: pwsh
+        run: |
+          python tests/range_test_server.py --self-test build/test_core.exe
+          python tests/ed2k_test_server.py --self-test build/test_core.exe
+          python tests/update_test_server.py --self-test build/test_core.exe
+
+      - name: Verify zero third-party DLL imports
+        shell: msys2 {0}
+        run: objdump -p build/AntGet.exe | grep "DLL Name"
+
+      - name: Ensure Inno Setup 6 (ISCC.exe)
+        shell: pwsh
+        run: |
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue)?.Source
+          if (-not $iscc) {
+            foreach ($p in @(
+              "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+              "C:\Program Files\Inno Setup 6\ISCC.exe",
+              "C:\ProgramData\Chocolatey\bin\iscc.exe",
+              (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe")
+            )) {
+              if (Test-Path $p) { $iscc = $p; break }
+            }
+          }
+          if (-not $iscc) {
+            Write-Host "Inno Setup 6 not preinstalled; installing via Chocolatey..."
+            choco install innosetup -y --no-progress
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "ISCC.exe not found after setup"
+          }
+          Write-Host "Using ISCC: $iscc"
+          "ISCC_PATH=$iscc" >> $env:GITHUB_ENV
+
+      - name: Package Windows installer, portable ZIP & SHA256SUMS
+        shell: pwsh
+        run: |
+          $pkgArgs = @("installer/package.py", "--iscc", $env:ISCC_PATH, "--out-dir", "dist")
+          $verOverride = ""
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $verOverride = $env:GITHUB_REF_NAME.TrimStart('v', 'V')
+          } elseif ("${{ inputs.version }}" -ne "") {
+            $verOverride = "${{ inputs.version }}".TrimStart('v', 'V')
+          }
+          if ($verOverride -ne "") {
+            $pkgArgs += @("--version", $verOverride)
+          }
+          python @pkgArgs
+
+          $setupExe = Get-ChildItem -Path dist -Filter "*-win64-setup.exe" | Select-Object -First 1
+          if (-not $setupExe) { throw "Setup .exe not found in dist/" }
+          "SETUP_EXE=$($setupExe.FullName)" >> $env:GITHUB_ENV
+
+      - name: Smoke-test installer (silent install, registry check, silent uninstall)
+        shell: pwsh
+        run: |
+          $installDir = Join-Path $env:TEMP "antget-ci-smoke"
+          if (Test-Path $installDir) { Remove-Item -Recurse -Force $installDir }
+
+          Write-Host "Running silent per-user install to $installDir ..."
+          $p = Start-Process -FilePath $env:SETUP_EXE `
+            -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/DIR=`"$installDir`"", "/TASKS=`"ed2kassoc,autostart`"" `
+            -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Silent install failed with exit code $($p.ExitCode)" }
+
+          $installedExe = Join-Path $installDir "AntGet.exe"
+          $uninstaller = Join-Path $installDir "unins000.exe"
+          if (-not (Test-Path $installedExe)) { throw "Installed AntGet.exe missing" }
+          if (-not (Test-Path $uninstaller)) { throw "Uninstaller unins000.exe missing" }
+
+          $ed2kCmd = (Get-ItemProperty -Path "HKCU:\Software\Classes\ed2k\shell\open\command" -ErrorAction Stop)."(default)"
+          Write-Host "Registered ed2k command: $ed2kCmd"
+          if ($ed2kCmd -notlike "*$installedExe*") { throw "ed2k:// protocol command mismatch: $ed2kCmd" }
+
+          $runCmd = (Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction Stop).AntGet
+          Write-Host "Registered autostart command: $runCmd"
+          if ($runCmd -notlike "*$installedExe*--minimized*") { throw "Autostart registry mismatch: $runCmd" }
+
+          Write-Host "Running silent uninstall ..."
+          $u = Start-Process -FilePath $uninstaller `
+            -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" `
+            -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "Silent uninstall failed with exit code $($u.ExitCode)" }
+
+          Start-Sleep -Seconds 2
+          if (Test-Path $installedExe) { throw "AntGet.exe still exists after uninstall" }
+          if (Test-Path "HKCU:\Software\Classes\ed2k") { throw "HKCU:\Software\Classes\ed2k not removed by uninstall" }
+          $runAfter = (Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue).AntGet
+          if ($runAfter) { throw "Autostart registry entry not removed by uninstall: $runAfter" }
+          Write-Host "[OK] Installer smoke test passed!"
+
+      - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: AntGet-${{ github.sha }}
-          path: build/AntGet.exe
+          name: AntGet-win64-${{ github.ref_name }}-${{ github.sha }}
+          path: dist/*
           retention-days: 30
 
-      - name: Run core unit tests
-        run: mingw32-make test
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/AntGet.exe
+            dist/*-win64-setup.exe
+            dist/*-win64-portable.zip
+            dist/SHA256SUMS.txt

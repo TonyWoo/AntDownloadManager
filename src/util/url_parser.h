@@ -15,8 +15,16 @@ typedef struct {
     L"pdf,doc,docx,xls,xlsx,ppt,pptx,epub,mobi,mp4,mkv,avi,mov,wmv,flv,webm,m4v,ts," \
     L"mp3,flac,wav,aac,ogg,m4a,wma,jpg,jpeg,png,gif,webp,bmp,svg,psd,torrent,pkg,whl,jar,dll"
 
+typedef struct {
+    wchar_t url[ANT_MAX_URL];
+    bool    has_url;
+    bool    start_minimized;
+} AntCmdLineOptions;
+
 bool ant_is_http_url(const wchar_t *text);
 bool ant_is_supported_url(const wchar_t *text);
+bool ant_normalize_launch_url(const wchar_t *raw, wchar_t *out_url, size_t out_cap);
+void ant_parse_cmdline_args(int argc, const wchar_t *const *argv, AntCmdLineOptions *out);
 bool ant_extract_clipboard_url(const wchar_t *text, wchar_t *out_url, size_t out_cap);
 bool ant_is_downloadable_url(const wchar_t *url, const wchar_t *ext_list);
 bool ant_parse_url(const wchar_t *url, AntParsedUrl *out);

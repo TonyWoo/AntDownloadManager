@@ -545,15 +545,14 @@ bool ant_updater_parse_release_json(const char *json_utf8, AntReleaseInfo *out) 
         size_t brand_len = wcslen(ANT_BRAND_EN);
         for (int i = 0; i < asset_count; i++) {
             if (!ends_with_ci_w(assets[i].name, L".exe")) continue;
+            if (contains_ci_w(assets[i].name, L"setup") ||
+                contains_ci_w(assets[i].name, L"install")) {
+                continue;
+            }
             int score = 1;
             if (_wcsicmp(assets[i].name, ANT_BRAND_EXE_W) == 0) {
-                score = 4;
-            } else if (_wcsnicmp(assets[i].name, ANT_BRAND_EN, brand_len) == 0 &&
-                       !contains_ci_w(assets[i].name, L"setup") &&
-                       !contains_ci_w(assets[i].name, L"install")) {
                 score = 3;
-            } else if (!contains_ci_w(assets[i].name, L"setup") &&
-                       !contains_ci_w(assets[i].name, L"install")) {
+            } else if (_wcsnicmp(assets[i].name, ANT_BRAND_EN, brand_len) == 0) {
                 score = 2;
             }
             if (score > best_score) {

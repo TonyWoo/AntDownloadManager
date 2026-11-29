@@ -46,4 +46,21 @@ cmake --build build --config Release
 ```bash
 build\test_core.exe
 python tests\range_test_server.py --self-test build\test_core.exe
+python tests\ed2k_test_server.py --self-test build\test_core.exe
 ```
+
+## Windows 安装包构建与发版
+
+本地构建安装包（需已安装 [Inno Setup 6](https://jrsoftware.org/isinfo.php)，或通过 `winget install JRSoftware.InnoSetup` 安装）：
+
+```bash
+cmd /c build.bat
+python installer\package.py --check-imports
+```
+
+产物输出到 `dist\` 目录：
+- `AntGet-<ver>-win64-setup.exe`：中英文双语 Windows x64 安装向导（支持当前用户免 UAC / 所有用户双模式、快捷方式、可选开机自启、`ed2k://` 协议关联、卸载可选保留数据）。
+- `AntGet-<ver>-win64-portable.zip`：免安装绿色便携版。
+- `SHA256SUMS.txt`：产物 SHA-256 校验清单。
+
+推送 `v*` 标签（例如 `git tag v1.3.0 && git push origin v1.3.0`）后，GitHub Actions 会自动编译、运行测试与安装包冒烟测试并发布 GitHub Release。
