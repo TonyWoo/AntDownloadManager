@@ -1,5 +1,7 @@
 # AntGet（网络蚂蚁 · 多协议多线程断点续传下载器）
 
+[简体中文](README.md) | [English](README.en.md)
+
 **AntGet（网络蚂蚁，当前版本 `v1.4`）** 是一款使用 **纯 C（C11）+ 原生 Win32 API + GDI+ Flat API + WinHTTP + Winsock2 + Windows CNG (`bcrypt.dll`)** 开发的轻量级 Windows 多协议多线程断点续传下载管理器。整体兼顾经典「网络蚂蚁（NetAnts）」原生体验与现代深色扁平视觉风格，**核心二进制（`AntGet.exe` 与 `antget-cli.exe`）零第三方运行时 DLL 依赖**（支持 Windows 7+）。
 
 ---
@@ -14,6 +16,7 @@
   - 每个工作线程独立文件句柄 + 64 KB 内存缓冲无锁偏移写盘，预分配 `.antpart` 空间。
   - `.antmeta` 二进制断点元数据附带 **CRC32 校验**与临时文件原子替换（`MoveFileExW`），支持毫秒级暂停与冷重启续传；自动检查 `If-Range`（`ETag` / `Last-Modified`）并在不支持 `Range` 时优雅降级为单流下载。
   - 支持单任务限速、指数退避自动重连，以及**网络代理配置**（跟随系统代理 / 不使用代理 / 手动指定代理）。
+  - **加密下载链接自动解码**：原生支持解析 `thunder://`（迅雷）、`flashget://`（快车）与 `qqdl://`（旋风）Base64 编码链接，自动还原真实 `HTTP/HTTPS` 或 `eD2k` 地址并接入多线程/P2P 引擎下载（支持剪贴板捕获、新建弹窗与 CLI）。
 
 - **eD2k 电驴协议（纯 C11 Winsock2）**
   - 原生解析 `ed2k://|file|...` 链接（含 UTF-8 文件名、AICH、内置源及服务器）与关联系统 `ed2k://` 协议。
@@ -28,7 +31,8 @@
 
 - **在线视频解析、合集批量下载与侧车工具（`yt-dlp` / `ffmpeg` / `deno`）**
   - **30+ 视频/音频站点识别**：内置支持 YouTube、Bilibili（含 `b23.tv`、`BV` 分P与直播）、X (Twitter)、抖音、TikTok、Instagram、Vimeo、Twitch、Dailymotion、小红书、微博、AcFun、Niconico、SoundCloud、Facebook、Reddit、腾讯视频、优酷、爱奇艺、芒果 TV、斗鱼、虎牙、快手等，并自动解包常见重定向跳转链接。
-  - **清晰度、播放列表与直播封装**：新建任务弹窗支持异步解析媒体信息、切换清晰度 / 仅音频模式、展开 **YouTube 播放列表 / B站多P合集**多选批量添加；结合 `ffmpeg` 支持音视频无损混流（`-c copy`）以及直播先录 MPEG-TS 防中断损坏、停录后自动无损转码 MP4。
+  - **清晰度、播放列表与直播封装**：新建任务弹窗支持异步解析媒体信息，**自动以清洗后的原视频标题命名保存文件**（提供「使用原名」一键恢复按钮，切换「仅音频」时实时同步 `.m4a`/`.mp4` 后缀）；支持切换清晰度 / 仅音频模式、展开 **YouTube 播放列表 / B站多P合集**多选批量添加；结合 `ffmpeg` 支持音视频无损混流（`-c copy`）以及直播先录 MPEG-TS 防中断损坏、停录后自动无损转码 MP4。
+  - **新建任务支持类型提示**：弹窗内置 URL 占位提示、支持类型一行摘要及可展开的 4 类支持清单卡片（直链 / 迅雷编码链、30+ 视频站、HLS M3U8、eD2k）。
   - **内置工具管理器**：在「偏好设置 -> 媒体工具与代理」中自动探测 `PATH` 与 `%LOCALAPPDATA%\AntGet\tools\` 下的 `yt-dlp.exe`、`ffmpeg.exe`、`deno.exe`，支持图形化进度条**一键下载/更新**缺失工具或指定自定义路径。
   - **Cookies 导出与导入引导向导**：针对 Windows 新版 Edge / Chrome 锁定并 DPAPI 加密 Cookie 数据库的问题，内置「**Cookies 导出与导入引导向导**」（可从工具菜单、设置页或下载报错弹窗直接打开）：
     - 自动扫描下载/桌面目录近期导出的 `*cookie*.txt/.json` 文件，支持一键导入、剪贴板粘贴或本地浏览导入；
@@ -164,7 +168,7 @@ cmake --build build --config Release
 全部测试均可**完全离线**运行，不依赖外网：
 
 ```bat
-:: 1. 纯 C11 核心单元测试（339 项断言）
+:: 1. 纯 C11 核心单元测试（359 项断言）
 build\test_core.exe
 
 :: 2. HTTP Range 多线程并发、断点重启续传、单流降级与 SHA-256 校验（3 场景）
