@@ -13,10 +13,10 @@
   #define AppNameZh "网络蚂蚁"
 #endif
 #ifndef AppVersion
-  #define AppVersion "1.3"
+  #define AppVersion "1.4"
 #endif
 #ifndef AppVersionFull
-  #define AppVersionFull "1.3.0.0"
+  #define AppVersionFull "1.4.0.0"
 #endif
 #ifndef AppExeName
   #define AppExeName "AntGet.exe"

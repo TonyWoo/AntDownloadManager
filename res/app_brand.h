@@ -16,10 +16,10 @@
 #define ANT_BRAND_ZH              L"网络蚂蚁"
 
 /* Version Metadata */
-#define ANT_BRAND_VERSION         L"1.3"
-#define ANT_BRAND_VERSION_A       "1.3"
-#define ANT_BRAND_VERSION_FULL_A  "1.3.0.0"
-#define ANT_BRAND_VERSION_NUM     1,3,0,0
+#define ANT_BRAND_VERSION         L"1.4"
+#define ANT_BRAND_VERSION_A       "1.4"
+#define ANT_BRAND_VERSION_FULL_A  "1.4.0.0"
+#define ANT_BRAND_VERSION_NUM     1,4,0,0
 #define ANT_BRAND_BADGE           L"v" ANT_BRAND_VERSION L" Pro"
 
 /* Derived Wide Branding Constants (auto-composed at compile time) */

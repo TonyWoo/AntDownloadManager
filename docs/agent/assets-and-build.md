@@ -41,9 +41,9 @@
    - `APP_SOURCES` 列表；若属于核心模块，同时更新 `add_executable(test_core ...)` 列表。
 
 ### 标准链接库集合与零依赖复核
-- 主程序 (`AntGet.exe`，由构建脚本顶部 `APP_NAME` 控制)：`-lwinhttp -lws2_32 -lcomctl32 -lcomdlg32 -lshell32 -lole32 -luuid -lgdi32 -lgdiplus -luser32 -ladvapi32 -lshlwapi`（GUI 子系统 `-mwindows -municode -static-libgcc`）。
-- CLI + MCP (`antget-cli.exe`，由构建脚本顶部 `CLI_NAME` 控制)：`-lwinhttp -lws2_32 -lshlwapi -lshell32 -ladvapi32 -luser32`（控制台子系统 `-municode -static-libgcc`）。
-- 单测 (`test_core.exe`)：`-lwinhttp -lws2_32 -lshlwapi -lshell32 -ladvapi32 -luser32`（控制台子系统 `-static-libgcc`）。
+- 主程序 (`AntGet.exe`，由构建脚本顶部 `APP_NAME` 控制)：`-lwinhttp -lws2_32 -lbcrypt -lcomctl32 -lcomdlg32 -lshell32 -lole32 -luuid -lgdi32 -lgdiplus -luser32 -ladvapi32 -lshlwapi`（GUI 子系统 `-mwindows -municode -static-libgcc`）。
+- CLI + MCP (`antget-cli.exe`，由构建脚本顶部 `CLI_NAME` 控制)：`-lwinhttp -lws2_32 -lbcrypt -lshlwapi -lshell32 -ladvapi32 -luser32`（控制台子系统 `-municode -static-libgcc`）。
+- 单测 (`test_core.exe`)：`-lwinhttp -lws2_32 -lbcrypt -lshlwapi -lshell32 -ladvapi32 -luser32`（控制台子系统 `-static-libgcc`）。
 - **零外部依赖核验**：新增系统库后运行 `objdump -p build\AntGet.exe | findstr "DLL Name"` 与 `objdump -p build\antget-cli.exe | findstr "DLL Name"`，确认导入表仅包含 Windows 系统内置 DLL（无 `vcruntime*`、`libgcc_s*`、`libwinpthread*`）。
 
 ## 4. Windows 安装包与 GitHub Actions CI（`installer/` & `.github/workflows/build.yml`）

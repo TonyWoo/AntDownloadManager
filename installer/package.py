@@ -27,6 +27,7 @@ README_FILE = ROOT_DIR / "README.md"
 
 ALLOWED_SYSTEM_DLLS = {
     "advapi32.dll",
+    "bcrypt.dll",
     "comctl32.dll",
     "comdlg32.dll",
     "gdi32.dll",
