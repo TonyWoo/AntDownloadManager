@@ -11,14 +11,27 @@
 #include "ui/log_panel.h"
 #include "ui/drop_basket.h"
 #include "util/i18n.h"
+#include "util/crc32.h"
 #include <ole2.h>
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR lpCmdLine, int nCmdShow) {
-    HANDLE hMutex = CreateMutexW(NULL, TRUE, ANT_BRAND_MUTEX);
+    wchar_t env_dir[MAX_PATH] = {0};
+    wchar_t mutex_name[128];
+    DWORD env_len = GetEnvironmentVariableW(L"ANTGET_DATA_DIR", env_dir, MAX_PATH);
+    if (env_len > 0 && env_len < MAX_PATH && env_dir[0] != L'\0') {
+        uint32_t h = ant_crc32(env_dir, wcslen(env_dir) * sizeof(wchar_t));
+        swprintf(mutex_name, 128, L"%ls_%08X", ANT_BRAND_MUTEX, h);
+    } else {
+        ant_wstrcpy(mutex_name, 128, ANT_BRAND_MUTEX);
+    }
+
+    HANDLE hMutex = CreateMutexW(NULL, TRUE, mutex_name);
     if (hMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
-        HWND hExisting = FindWindowW(ANT_MAIN_WND_CLASS, NULL);
-        if (hExisting) {
-            PostMessageW(hExisting, WM_APP_SHOW_MAIN, 0, 0);
+        if (env_len == 0) {
+            HWND hExisting = FindWindowW(ANT_MAIN_WND_CLASS, NULL);
+            if (hExisting) {
+                PostMessageW(hExisting, WM_APP_SHOW_MAIN, 0, 0);
+            }
         }
         CloseHandle(hMutex);
         return 0;

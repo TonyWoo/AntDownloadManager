@@ -45,6 +45,7 @@ void ant_app_load_settings(void) {
     }
 
     g_app.clipboard_monitor = GetPrivateProfileIntW(L"Clipboard", L"Enabled", 1, ini) != 0;
+    g_app.clipboard_monitor_media = GetPrivateProfileIntW(L"Clipboard", L"MonitorMediaUrls", 1, ini) != 0;
     /* Sentinel detects whether key was ever stored (allowing intentional empty list) */
     wchar_t buf[512];
     GetPrivateProfileStringW(L"Clipboard", L"Extensions", L"__ANT_DEFAULT__", buf, 512, ini);
@@ -53,6 +54,20 @@ void ant_app_load_settings(void) {
     } else {
         ant_wstrcpy(g_app.clipboard_exts, 512, buf);
     }
+
+    memset(&g_app.media_cfg, 0, sizeof(g_app.media_cfg));
+    GetPrivateProfileStringW(L"Media", L"YtDlpPath", L"", g_app.media_cfg.custom_paths[ANT_TOOL_YTDLP], MAX_PATH, ini);
+    GetPrivateProfileStringW(L"Media", L"FfmpegPath", L"", g_app.media_cfg.custom_paths[ANT_TOOL_FFMPEG], MAX_PATH, ini);
+    GetPrivateProfileStringW(L"Media", L"DenoPath", L"", g_app.media_cfg.custom_paths[ANT_TOOL_DENO], MAX_PATH, ini);
+    int pmode = (int)GetPrivateProfileIntW(L"Media", L"ProxyMode", 0, ini);
+    if (pmode < 0 || pmode > 2) pmode = 0;
+    g_app.media_cfg.proxy_mode = (AntProxyMode)pmode;
+    GetPrivateProfileStringW(L"Media", L"ProxyUrl", L"", g_app.media_cfg.proxy_url, 256, ini);
+    int cmode = (int)GetPrivateProfileIntW(L"Media", L"CookieMode", 0, ini);
+    if (cmode < 0 || cmode > 4) cmode = 0;
+    g_app.media_cfg.cookie_mode = (AntCookieMode)cmode;
+    GetPrivateProfileStringW(L"Media", L"CookieFile", L"", g_app.media_cfg.cookie_file, MAX_PATH, ini);
+    ant_sidecar_configure(&g_app.media_cfg);
 }
 
 void ant_app_save_settings(void) {
@@ -70,7 +85,19 @@ void ant_app_save_settings(void) {
     WritePrivateProfileStringW(L"UI", L"Language", ant_i18n_lang_code(ant_i18n_get_lang()), ini);
 
     WritePrivateProfileStringW(L"Clipboard", L"Enabled", g_app.clipboard_monitor ? L"1" : L"0", ini);
+    WritePrivateProfileStringW(L"Clipboard", L"MonitorMediaUrls", g_app.clipboard_monitor_media ? L"1" : L"0", ini);
     WritePrivateProfileStringW(L"Clipboard", L"Extensions", g_app.clipboard_exts, ini);
+
+    WritePrivateProfileStringW(L"Media", L"YtDlpPath", g_app.media_cfg.custom_paths[ANT_TOOL_YTDLP], ini);
+    WritePrivateProfileStringW(L"Media", L"FfmpegPath", g_app.media_cfg.custom_paths[ANT_TOOL_FFMPEG], ini);
+    WritePrivateProfileStringW(L"Media", L"DenoPath", g_app.media_cfg.custom_paths[ANT_TOOL_DENO], ini);
+    swprintf(num, 32, L"%d", (int)g_app.media_cfg.proxy_mode);
+    WritePrivateProfileStringW(L"Media", L"ProxyMode", num, ini);
+    WritePrivateProfileStringW(L"Media", L"ProxyUrl", g_app.media_cfg.proxy_url, ini);
+    swprintf(num, 32, L"%d", (int)g_app.media_cfg.cookie_mode);
+    WritePrivateProfileStringW(L"Media", L"CookieMode", num, ini);
+    WritePrivateProfileStringW(L"Media", L"CookieFile", g_app.media_cfg.cookie_file, ini);
+    ant_sidecar_configure(&g_app.media_cfg);
 }
 
 void ant_app_init(HINSTANCE hInst) {
@@ -81,6 +108,7 @@ void ant_app_init(HINSTANCE hInst) {
     g_app.basket_visible = true;
     g_app.basket_topmost = true;
     g_app.clipboard_monitor = true;
+    g_app.clipboard_monitor_media = true;
     g_app.show_splash = true;
     g_app.current_category = CAT_ALL;
     ant_wstrcpy(g_app.clipboard_exts, 512, ANT_DEFAULT_MONITOR_EXTS);
@@ -130,9 +158,29 @@ void ant_app_load_saved_tasks(HWND notify_hwnd) {
 
 void ant_app_shutdown(void) {
     g_app.exiting = true;
-    /* Pause all active tasks simultaneously first for instant shutdown */
+    /* Gracefully save active live recordings before pausing regular downloads */
+    bool any_live = false;
     for (int i = 0; i < g_app.task_count; i++) {
-        ant_engine_pause_task(g_app.tasks[i]);
+        if (g_app.tasks[i] && g_app.tasks[i]->status == TASK_RECORDING) {
+            ant_engine_stop_and_save_task(g_app.tasks[i]);
+            any_live = true;
+        } else {
+            ant_engine_pause_task(g_app.tasks[i]);
+        }
+    }
+    if (any_live) {
+        /* Give live recorders up to 4 seconds to finalize their container cleanly */
+        for (int wait = 0; wait < 40; wait++) {
+            bool still = false;
+            for (int i = 0; i < g_app.task_count; i++) {
+                if (g_app.tasks[i] && g_app.tasks[i]->status == TASK_RECORDING) {
+                    still = true;
+                    break;
+                }
+            }
+            if (!still) break;
+            Sleep(100);
+        }
     }
     for (int i = 0; i < g_app.task_count; i++) {
         ant_engine_stop_and_wait(g_app.tasks[i]);
@@ -159,24 +207,52 @@ void ant_app_shutdown(void) {
     if (g_app.hIconSmall) DestroyIcon(g_app.hIconSmall);
 }
 
-AntTask *ant_app_add_task(const wchar_t *url, const wchar_t *save_dir,
-                          const wchar_t *filename, int threads,
-                          uint64_t speed_limit_bps, bool auto_start) {
-    if (g_app.task_count >= ANT_MAX_TASKS) return NULL;
+AntTask *ant_app_add_media_task(const AntMediaTaskSpec *spec) {
+    if (!spec || g_app.task_count >= ANT_MAX_TASKS) return NULL;
     uint32_t id = g_app.next_task_id++;
-    AntTask *t = ant_task_create(id, url, save_dir, filename, threads, speed_limit_bps, g_app.hwndMain);
+    AntTask *t = ant_task_create(id, spec->url, spec->save_dir, spec->filename,
+                                 spec->threads, spec->speed_limit_bps, g_app.hwndMain);
     if (!t) return NULL;
+
+    if (spec->force_protocol != ANT_PROTO_UNKNOWN) {
+        t->protocol = spec->force_protocol;
+    }
+    ant_wstrcpy(t->format_selector, 128, spec->format_selector);
+    t->audio_only = spec->audio_only;
+    ant_wstrcpy(t->hls_variant_url, ANT_MAX_URL, spec->hls_variant_url);
+    ant_wstrcpy(t->hls_audio_url, ANT_MAX_URL, spec->hls_audio_url);
+    t->playlist_item = spec->playlist_item;
+    t->is_live = spec->is_live;
+    t->record_max_secs = spec->record_max_secs;
+    if (spec->est_total_size > 0 && !spec->is_live) {
+        t->total_size = spec->est_total_size;
+    }
+    ant_wstrcpy(t->info_json_path, MAX_PATH, spec->info_json_path);
 
     g_app.tasks[g_app.task_count++] = t;
     g_app.selected_task_id = t->id;
-    ant_wstrcpy(g_app.last_save_dir, MAX_PATH, save_dir);
-    g_app.last_thread_count = threads;
+    ant_wstrcpy(g_app.last_save_dir, MAX_PATH, spec->save_dir);
+    g_app.last_thread_count = spec->threads;
 
     ant_storage_save_task_list(g_app.tasks, g_app.task_count);
-    if (auto_start) {
+    if (spec->auto_start) {
         ant_engine_start_task(t);
     }
     return t;
+}
+
+AntTask *ant_app_add_task(const wchar_t *url, const wchar_t *save_dir,
+                          const wchar_t *filename, int threads,
+                          uint64_t speed_limit_bps, bool auto_start) {
+    AntMediaTaskSpec spec;
+    memset(&spec, 0, sizeof(spec));
+    ant_wstrcpy(spec.url, ANT_MAX_URL, url);
+    ant_wstrcpy(spec.save_dir, MAX_PATH, save_dir);
+    if (filename) ant_wstrcpy(spec.filename, MAX_PATH, filename);
+    spec.threads = threads;
+    spec.speed_limit_bps = speed_limit_bps;
+    spec.auto_start = auto_start;
+    return ant_app_add_media_task(&spec);
 }
 
 AntTask *ant_app_find_task(uint32_t id) {
@@ -252,7 +328,7 @@ void ant_app_get_global_stats(double *out_total_bps, int *out_active_count, doub
         AntTask *t = g_app.tasks[i];
         if (!t) continue;
         EnterCriticalSection(&t->lock);
-        if (t->status == TASK_DOWNLOADING || t->status == TASK_PROBING) {
+        if (t->status == TASK_DOWNLOADING || t->status == TASK_PROBING || t->status == TASK_RECORDING) {
             active++;
             total_bps += ant_speed_meter_get_bps(&t->total_speed);
             active_done += ant_task_calc_downloaded_locked(t);

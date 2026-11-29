@@ -48,7 +48,25 @@ typedef struct {
     wchar_t  url[ANT_MAX_URL];
     wchar_t  save_dir[MAX_PATH];
     wchar_t  filename[MAX_PATH];
-} AntTaskDbEntry;
+} AntTaskDbEntryV1;
+
+typedef struct {
+    uint32_t id;
+    uint32_t status;
+    uint32_t configured_threads;
+    uint32_t flags; /* bit 0: supports_range, bit 1: custom_filename, bit 2: audio_only, bit 3: is_live */
+    uint64_t total_size;
+    uint64_t speed_limit_bps;
+    wchar_t  url[ANT_MAX_URL];
+    wchar_t  save_dir[MAX_PATH];
+    wchar_t  filename[MAX_PATH];
+    uint32_t protocol;
+    uint32_t playlist_item;
+    uint32_t record_max_secs;
+    wchar_t  format_selector[128];
+    wchar_t  hls_variant_url[ANT_MAX_URL];
+    wchar_t  hls_audio_url[ANT_MAX_URL];
+} AntTaskDbEntryV2;
 #pragma pack(pop)
 
 bool ant_storage_ensure_dir(const wchar_t *dir_path) {
@@ -306,6 +324,15 @@ static void migrate_legacy_data_if_needed(const wchar_t *base, const wchar_t *ne
 }
 
 void ant_storage_get_app_data_dir(wchar_t *out, size_t cap) {
+    if (!out || cap == 0) return;
+    wchar_t env_dir[MAX_PATH] = {0};
+    DWORD env_len = GetEnvironmentVariableW(L"ANTGET_DATA_DIR", env_dir, MAX_PATH);
+    if (env_len > 0 && env_len < MAX_PATH && env_dir[0] != L'\0') {
+        ant_wstrcpy(out, cap, env_dir);
+        ant_storage_ensure_dir(out);
+        return;
+    }
+
     wchar_t base[MAX_PATH] = {0};
     if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_LOCAL_APPDATA, NULL, 0, base))) {
         swprintf(out, cap, L"%ls\\%ls", base, ANT_BRAND_DATA_DIR);
@@ -359,7 +386,7 @@ bool ant_storage_save_task_list(AntTask **tasks, int count) {
     DWORD written = 0;
     BOOL ok = WriteFile(h, &hdr, sizeof(hdr), &written, NULL) && written == sizeof(hdr);
 
-    AntTaskDbEntry *entry = (AntTaskDbEntry *)calloc(1, sizeof(AntTaskDbEntry));
+    AntTaskDbEntryV2 *entry = (AntTaskDbEntryV2 *)calloc(1, sizeof(AntTaskDbEntryV2));
     if (!entry) {
         CloseHandle(h);
         DeleteFileW(tmp_path);
@@ -372,16 +399,26 @@ bool ant_storage_save_task_list(AntTask **tasks, int count) {
         memset(entry, 0, sizeof(*entry));
         EnterCriticalSection(&t->lock);
         entry->id = t->id;
-        /* Persist active downloading tasks as PAUSED so user can resume cleanly */
-        entry->status = (t->status == TASK_DOWNLOADING || t->status == TASK_PROBING || t->status == TASK_PAUSING)
+        /* Persist active downloading/recording tasks as PAUSED so user can resume cleanly */
+        entry->status = (t->status == TASK_DOWNLOADING || t->status == TASK_PROBING ||
+                         t->status == TASK_PAUSING || t->status == TASK_RECORDING)
                         ? TASK_PAUSED : t->status;
         entry->configured_threads = (uint32_t)t->configured_threads;
-        entry->flags = (t->supports_range ? 1U : 0U) | (t->custom_filename ? 2U : 0U);
+        entry->flags = (t->supports_range ? 1U : 0U) |
+                       (t->custom_filename ? 2U : 0U) |
+                       (t->audio_only ? 4U : 0U) |
+                       (t->is_live ? 8U : 0U);
         entry->total_size = t->total_size;
         entry->speed_limit_bps = t->speed_limit_bps;
         ant_wstrcpy(entry->url, ANT_MAX_URL, t->url);
         ant_wstrcpy(entry->save_dir, MAX_PATH, t->save_dir);
         ant_wstrcpy(entry->filename, MAX_PATH, t->filename);
+        entry->protocol = (uint32_t)t->protocol;
+        entry->playlist_item = t->playlist_item;
+        entry->record_max_secs = t->record_max_secs;
+        ant_wstrcpy(entry->format_selector, 128, t->format_selector);
+        ant_wstrcpy(entry->hls_variant_url, ANT_MAX_URL, t->hls_variant_url);
+        ant_wstrcpy(entry->hls_audio_url, ANT_MAX_URL, t->hls_audio_url);
         LeaveCriticalSection(&t->lock);
 
         ok = WriteFile(h, entry, sizeof(*entry), &written, NULL) && written == sizeof(*entry);
@@ -412,41 +449,63 @@ int ant_storage_load_task_list(AntTask **out_tasks, int max_tasks, HWND notify_h
     AntTaskDbHeader hdr;
     DWORD read = 0;
     if (!ReadFile(h, &hdr, sizeof(hdr), &read, NULL) || read != sizeof(hdr) ||
-        hdr.magic != ANT_DB_MAGIC || hdr.version != ANT_DB_VERSION) {
+        hdr.magic != ANT_DB_MAGIC || (hdr.version != 1U && hdr.version != ANT_DB_VERSION)) {
         CloseHandle(h);
         return 0;
     }
     if (out_next_id && hdr.next_id > 0) *out_next_id = hdr.next_id;
 
-    AntTaskDbEntry *entry = (AntTaskDbEntry *)calloc(1, sizeof(AntTaskDbEntry));
-    if (!entry) {
-        CloseHandle(h);
-        return 0;
-    }
-
     int loaded = 0;
-    for (uint32_t i = 0; i < hdr.count && loaded < max_tasks; i++) {
-        if (!ReadFile(h, entry, sizeof(*entry), &read, NULL) || read != sizeof(*entry)) {
-            break;
-        }
-        AntTask *t = ant_task_create(entry->id, entry->url, entry->save_dir, entry->filename,
-                                     (int)entry->configured_threads, entry->speed_limit_bps,
-                                     notify_hwnd);
-        if (!t) continue;
-        t->total_size = entry->total_size;
-        t->supports_range = (entry->flags & 1U) != 0;
-        t->custom_filename = (entry->flags & 2U) != 0;
-        t->status = (AntTaskStatus)entry->status;
-        if (t->status != TASK_COMPLETED) {
-            /* Try to restore exact segment progress from .antmeta */
-            if (ant_storage_load_meta(t->meta_path, t)) {
-                ant_log_add(&t->log, -1, ANT_LOG_INFO, ant_tr(STR_STOR_LOG_META_RESTORED), t->segment_count);
+    if (hdr.version == 1U) {
+        AntTaskDbEntryV1 *entry = (AntTaskDbEntryV1 *)calloc(1, sizeof(AntTaskDbEntryV1));
+        if (entry) {
+            for (uint32_t i = 0; i < hdr.count && loaded < max_tasks; i++) {
+                if (!ReadFile(h, entry, sizeof(*entry), &read, NULL) || read != sizeof(*entry)) break;
+                AntTask *t = ant_task_create(entry->id, entry->url, entry->save_dir, entry->filename,
+                                             (int)entry->configured_threads, entry->speed_limit_bps,
+                                             notify_hwnd);
+                if (!t) continue;
+                t->total_size = entry->total_size;
+                t->supports_range = (entry->flags & 1U) != 0;
+                t->custom_filename = (entry->flags & 2U) != 0;
+                t->status = (AntTaskStatus)entry->status;
+                if (t->status != TASK_COMPLETED && ant_storage_load_meta(t->meta_path, t)) {
+                    ant_log_add(&t->log, -1, ANT_LOG_INFO, ant_tr(STR_STOR_LOG_META_RESTORED), t->segment_count);
+                }
+                out_tasks[loaded++] = t;
             }
+            free(entry);
         }
-        out_tasks[loaded++] = t;
+    } else {
+        AntTaskDbEntryV2 *entry = (AntTaskDbEntryV2 *)calloc(1, sizeof(AntTaskDbEntryV2));
+        if (entry) {
+            for (uint32_t i = 0; i < hdr.count && loaded < max_tasks; i++) {
+                if (!ReadFile(h, entry, sizeof(*entry), &read, NULL) || read != sizeof(*entry)) break;
+                AntTask *t = ant_task_create(entry->id, entry->url, entry->save_dir, entry->filename,
+                                             (int)entry->configured_threads, entry->speed_limit_bps,
+                                             notify_hwnd);
+                if (!t) continue;
+                t->total_size = entry->total_size;
+                t->supports_range = (entry->flags & 1U) != 0;
+                t->custom_filename = (entry->flags & 2U) != 0;
+                t->audio_only = (entry->flags & 4U) != 0;
+                t->is_live = (entry->flags & 8U) != 0;
+                if (entry->protocol != ANT_PROTO_UNKNOWN) t->protocol = (AntProtocolId)entry->protocol;
+                t->playlist_item = entry->playlist_item;
+                t->record_max_secs = entry->record_max_secs;
+                ant_wstrcpy(t->format_selector, 128, entry->format_selector);
+                ant_wstrcpy(t->hls_variant_url, ANT_MAX_URL, entry->hls_variant_url);
+                ant_wstrcpy(t->hls_audio_url, ANT_MAX_URL, entry->hls_audio_url);
+                t->status = (AntTaskStatus)entry->status;
+                if (t->status != TASK_COMPLETED && ant_storage_load_meta(t->meta_path, t)) {
+                    ant_log_add(&t->log, -1, ANT_LOG_INFO, ant_tr(STR_STOR_LOG_META_RESTORED), t->segment_count);
+                }
+                out_tasks[loaded++] = t;
+            }
+            free(entry);
+        }
     }
 
-    free(entry);
     CloseHandle(h);
     return loaded;
 }

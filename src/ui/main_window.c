@@ -13,10 +13,12 @@
 #include "ui/log_panel.h"
 #include "ui/new_task_dlg.h"
 #include "ui/settings_dlg.h"
+#include "ui/cookie_guide_dlg.h"
 #include "ui/about_dlg.h"
 #include "ui/tray_icon.h"
 #include "ui/drop_basket.h"
 #include "util/url_parser.h"
+#include "util/media_detect.h"
 #include "util/i18n.h"
 
 #define TIMER_UI_REFRESH      101
@@ -50,13 +52,24 @@ static const ToolbarBtnDef g_tb_btns[TB_BTN_COUNT] = {
     { IDM_VIEW_MENU_POPUP,   STR_COUNT,         34,  34, false, true,  true  }
 };
 
+static bool is_selected_task_recording(void) {
+    AntTask *sel = ant_app_find_task(g_app.selected_task_id);
+    return sel && sel->status == TASK_RECORDING;
+}
+
 static int tb_btn_width(const ToolbarBtnDef *def) {
     if (!def) return 66;
+    if (def->id == IDM_TASK_PAUSE && is_selected_task_recording()) {
+        return (ant_i18n_get_lang() == ANT_LANG_EN_US) ? 108 : 102;
+    }
     return (ant_i18n_get_lang() == ANT_LANG_EN_US) ? def->width_en : def->width_zh;
 }
 
 static const wchar_t *tb_btn_label(const ToolbarBtnDef *def) {
     if (!def || def->icon_only || def->label_id == STR_COUNT) return L"";
+    if (def->id == IDM_TASK_PAUSE && is_selected_task_recording()) {
+        return ant_tr(STR_TB_STOP_SAVE);
+    }
     return ant_tr(def->label_id);
 }
 
@@ -64,7 +77,7 @@ static const wchar_t *tb_btn_tooltip(int cmd_id) {
     switch (cmd_id) {
         case IDM_FILE_NEW:          return ant_tr(STR_TIP_NEW);
         case IDM_TASK_START:        return ant_tr(STR_TIP_START);
-        case IDM_TASK_PAUSE:        return ant_tr(STR_TIP_PAUSE);
+        case IDM_TASK_PAUSE:        return is_selected_task_recording() ? ant_tr(STR_TIP_STOP_SAVE) : ant_tr(STR_TIP_PAUSE);
         case IDM_TASK_PAUSE_ALL:    return ant_tr(STR_TIP_PAUSE_ALL);
         case IDM_TASK_DELETE:       return ant_tr(STR_TIP_DELETE);
         case IDM_TASK_OPEN_DIR:     return ant_tr(STR_TIP_OPEN_DIR);
@@ -115,8 +128,13 @@ static void draw_toolbar_icon(HDC hdc, int cmd_id, int cx, int cy, COLORREF col)
             ant_gfx_fill_triangle(hdc, x - 3.5f, y - 5.0f, x + 5.0f, y, x - 3.5f, y + 5.0f, col);
             break;
         case IDM_TASK_PAUSE:
-            ant_gfx_draw_line(hdc, x - 2.5f, y - 4.8f, x - 2.5f, y + 4.8f, col, 2.0f);
-            ant_gfx_draw_line(hdc, x + 2.5f, y - 4.8f, x + 2.5f, y + 4.8f, col, 2.0f);
+            if (is_selected_task_recording()) {
+                RECT sq = { cx - 4, cy - 4, cx + 5, cy + 5 };
+                ant_gfx_round_rect(hdc, sq, 1.5f, col, col, 0.0f);
+            } else {
+                ant_gfx_draw_line(hdc, x - 2.5f, y - 4.8f, x - 2.5f, y + 4.8f, col, 2.0f);
+                ant_gfx_draw_line(hdc, x + 2.5f, y - 4.8f, x + 2.5f, y + 4.8f, col, 2.0f);
+            }
             break;
         case IDM_TASK_PAUSE_ALL:
             ant_gfx_draw_circle(hdc, x, y, 6.2f, col, 1.4f);
@@ -178,9 +196,15 @@ static void draw_owner_toolbar_button(DRAWITEMSTRUCT *dis) {
     FillRect(hdc, &rc, parBr);
     DeleteObject(parBr);
 
+    bool is_rec_stop = (id == IDM_TASK_PAUSE && is_selected_task_recording());
     COLORREF bg, bd, fg;
     float bw = 1.0f;
-    if (primary) {
+    if (is_rec_stop) {
+        bg = pressed ? RGB(190, 38, 49) : (hover ? RGB(208, 44, 56) : RGB(224, 52, 65));
+        bd = bg;
+        fg = RGB(255, 255, 255);
+        bw = 0.0f;
+    } else if (primary) {
         bg = pressed ? c->accent_hover : (hover ? c->accent_hover : c->accent);
         bd = bg;
         fg = c->accent_text;
@@ -283,16 +307,20 @@ static void show_app_popup_menu(HWND hwnd, HWND hwndBtn) {
 
     AntTask *sel = ant_app_find_task(g_app.selected_task_id);
     bool has_sel = (sel != NULL);
-    bool running = has_sel && (sel->status == TASK_DOWNLOADING || sel->status == TASK_PROBING || sel->status == TASK_QUEUED);
+    bool recording = has_sel && (sel->status == TASK_RECORDING);
+    bool running = has_sel && (sel->status == TASK_DOWNLOADING || sel->status == TASK_PROBING || sel->status == TASK_QUEUED || recording);
     bool done = has_sel && (sel->status == TASK_COMPLETED);
 
     AppendMenuW(hMenu, MF_STRING, IDM_FILE_NEW, ant_tr(STR_MENU_NEW_TASK_ACCEL));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
 
     HMENU hCurTask = CreatePopupMenu();
+    if (recording) {
+        AppendMenuW(hCurTask, MF_STRING, IDM_TASK_STOP_SAVE, ant_tr(STR_MENU_STOP_SAVE));
+    }
     AppendMenuW(hCurTask, MF_STRING | ((!has_sel || running || done) ? MF_GRAYED : 0),
                 IDM_TASK_START, ant_tr(STR_MENU_START_RESUME));
-    AppendMenuW(hCurTask, MF_STRING | ((!has_sel || !running) ? MF_GRAYED : 0),
+    AppendMenuW(hCurTask, MF_STRING | ((!has_sel || !running || recording) ? MF_GRAYED : 0),
                 IDM_TASK_PAUSE, ant_tr(STR_MENU_PAUSE));
     AppendMenuW(hCurTask, MF_STRING | (!has_sel ? MF_GRAYED : 0),
                 IDM_TASK_RESTART, ant_tr(STR_MENU_RESTART));
@@ -333,6 +361,7 @@ static void show_app_popup_menu(HWND hwnd, HWND hwndBtn) {
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hMenu, MF_STRING | (g_app.clipboard_monitor ? MF_CHECKED : 0),
                 IDM_TOOLS_CLIPBOARD_MONITOR, ant_tr(STR_MENU_CLIPBOARD_MONITOR));
+    AppendMenuW(hMenu, MF_STRING, IDM_TOOLS_COOKIE_GUIDE, ant_tr(STR_MENU_COOKIE_GUIDE));
     AppendMenuW(hMenu, MF_STRING, IDM_TOOLS_SETTINGS, ant_tr(STR_MENU_SETTINGS_ACCEL));
 
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
@@ -353,7 +382,8 @@ static void update_sidebar_counts(MainWinState *st) {
         switch (t->status) {
             case TASK_DOWNLOADING:
             case TASK_PROBING:
-            case TASK_QUEUED:    c_dl++; break;
+            case TASK_QUEUED:
+            case TASK_RECORDING: c_dl++; break;
             case TASK_PAUSED:
             case TASK_PAUSING:   c_pause++; break;
             case TASK_COMPLETED: c_done++; break;
@@ -631,27 +661,50 @@ static void refresh_all_views(HWND hwnd, MainWinState *st, bool force_log) {
 
     InvalidateRect(hwnd, &st->status_rc, FALSE);
     ant_basket_update(g_app.hwndBasket, total_bps, active_cnt, avg_prog);
+
+    /* Keep dynamic Stop & Save toolbar button in sync with selected task state */
+    static bool s_last_rec_btn = false;
+    bool cur_rec_btn = is_selected_task_recording();
+    if (cur_rec_btn != s_last_rec_btn) {
+        s_last_rec_btn = cur_rec_btn;
+        for (int i = 0; i < TB_BTN_COUNT; i++) {
+            if (g_tb_btns[i].id == IDM_TASK_PAUSE && st->hwndBtns[i]) {
+                SetWindowTextW(st->hwndBtns[i], tb_btn_label(&g_tb_btns[i]));
+                InvalidateRect(st->hwndBtns[i], NULL, TRUE);
+            }
+        }
+        update_all_tooltips(st);
+        layout_main_window(hwnd, st);
+    }
+
     st->tick_counter++;
 }
 
 static void open_new_task_flow_ex(HWND hwnd, MainWinState *st, const wchar_t *prefill_url, bool from_clipboard) {
     if (!st || st->modal_open) return;
     st->modal_open = true;
-    AntNewTaskParams p;
-    bool accepted = ant_show_new_task_dialog_ex(hwnd, prefill_url, from_clipboard, &p);
+    AntNewTaskBatch batch;
+    bool accepted = ant_show_new_task_dialog_batch(hwnd, prefill_url, from_clipboard, &batch);
     st->modal_open = false;
     st->last_clip_seq = GetClipboardSequenceNumber();
 
-    if (accepted) {
-        AntTask *t = ant_app_add_task(p.url, p.save_dir, p.filename,
-                                      p.thread_count, p.speed_limit_bps, p.auto_start);
-        if (t) {
-            g_app.selected_task_id = t->id;
+    if (accepted && batch.count > 0) {
+        AntTask *last_added = NULL;
+        bool hit_max = false;
+        for (int i = 0; i < batch.count; i++) {
+            AntTask *t = ant_app_add_media_task(&batch.items[i]);
+            if (t) last_added = t;
+            else hit_max = true;
+        }
+        if (last_added) {
+            g_app.selected_task_id = last_added->id;
             refresh_all_views(hwnd, st, true);
-        } else {
+        }
+        if (hit_max) {
             MessageBoxW(hwnd, ant_tr(STR_ERR_MAX_TASKS), ant_tr(STR_ERR_TITLE), MB_ICONERROR);
         }
     }
+    ant_new_task_batch_free(&batch);
 }
 
 static void open_new_task_flow(HWND hwnd, MainWinState *st, const wchar_t *prefill_url) {
@@ -701,7 +754,9 @@ static void handle_clipboard_check(HWND hwnd, MainWinState *st) {
         return;
     }
 
-    if (ant_is_downloadable_url(url, g_app.clipboard_exts)) {
+    bool matched = ant_is_downloadable_url(url, g_app.clipboard_exts) ||
+                   (g_app.clipboard_monitor_media && ant_media_is_monitorable_url(url));
+    if (matched) {
         ant_wstrcpy(st->last_clip_url, ANT_MAX_URL, url);
         st->last_clip_tick = now;
         open_new_task_flow_ex(hwnd, st, url, true);
@@ -713,20 +768,34 @@ static void show_task_context_menu(HWND hwnd, AntTask *t) {
     HMENU hMenu = CreatePopupMenu();
     if (!hMenu) return;
 
-    bool running = (t->status == TASK_DOWNLOADING || t->status == TASK_PROBING || t->status == TASK_QUEUED);
+    bool recording = (t->status == TASK_RECORDING);
+    bool running = (t->status == TASK_DOWNLOADING || t->status == TASK_PROBING || t->status == TASK_QUEUED || recording);
+    if (recording) {
+        AppendMenuW(hMenu, MF_STRING, IDM_TASK_STOP_SAVE, ant_tr(STR_MENU_STOP_SAVE));
+        SetMenuDefaultItem(hMenu, IDM_TASK_STOP_SAVE, FALSE);
+        AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
+    } else if (t->status == TASK_ERROR && t->protocol == ANT_PROTO_YTDLP) {
+        AppendMenuW(hMenu, MF_STRING, IDM_TASK_COOKIE_RETRY, ant_tr(STR_MENU_TASK_COOKIE_RETRY));
+        SetMenuDefaultItem(hMenu, IDM_TASK_COOKIE_RETRY, FALSE);
+        AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
+    }
     AppendMenuW(hMenu, MF_STRING | (running || t->status == TASK_COMPLETED ? MF_GRAYED : 0),
                 IDM_TASK_START, ant_tr(STR_MENU_START_RESUME));
-    AppendMenuW(hMenu, MF_STRING | (!running ? MF_GRAYED : 0),
+    AppendMenuW(hMenu, MF_STRING | (!running || recording ? MF_GRAYED : 0),
                 IDM_TASK_PAUSE, ant_tr(STR_MENU_PAUSE));
-    AppendMenuW(hMenu, MF_STRING, IDM_TASK_RESTART, ant_tr(STR_MENU_RESTART));
+    AppendMenuW(hMenu, MF_STRING | (recording ? MF_GRAYED : 0), IDM_TASK_RESTART, ant_tr(STR_MENU_RESTART));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hMenu, MF_STRING | (t->status != TASK_COMPLETED ? MF_GRAYED : 0),
                 IDM_TASK_OPEN_FILE, ant_tr(STR_MENU_OPEN_FILE));
     AppendMenuW(hMenu, MF_STRING, IDM_TASK_OPEN_DIR, ant_tr(STR_MENU_OPEN_FOLDER));
     AppendMenuW(hMenu, MF_STRING, IDM_TASK_COPY_URL, ant_tr(STR_MENU_COPY_URL));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hMenu, MF_STRING, IDM_TASK_DELETE, ant_tr(STR_MENU_REMOVE_TASK));
-    AppendMenuW(hMenu, MF_STRING, IDM_TASK_DELETE_FILE, ant_tr(STR_MENU_DELETE_WITH_FILE));
+    if (recording) {
+        AppendMenuW(hMenu, MF_STRING, IDM_TASK_DELETE_FILE, ant_tr(STR_MENU_CANCEL_RECORD));
+    } else {
+        AppendMenuW(hMenu, MF_STRING, IDM_TASK_DELETE, ant_tr(STR_MENU_REMOVE_TASK));
+        AppendMenuW(hMenu, MF_STRING, IDM_TASK_DELETE_FILE, ant_tr(STR_MENU_DELETE_WITH_FILE));
+    }
 
     POINT pt;
     GetCursorPos(&pt);
@@ -1001,8 +1070,30 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                     break;
                 case IDM_TASK_PAUSE:
                     if (sel) {
-                        ant_engine_pause_task(sel);
+                        if (sel->status == TASK_RECORDING) {
+                            ant_engine_stop_and_save_task(sel);
+                        } else {
+                            ant_engine_pause_task(sel);
+                        }
                         refresh_all_views(hwnd, st, true);
+                    }
+                    break;
+                case IDM_TASK_STOP_SAVE:
+                    if (sel && sel->status == TASK_RECORDING) {
+                        ant_engine_stop_and_save_task(sel);
+                        refresh_all_views(hwnd, st, true);
+                    }
+                    break;
+                case IDM_TASK_COOKIE_RETRY:
+                    if (sel && !st->modal_open) {
+                        st->modal_open = true;
+                        bool updated = ant_show_cookie_guide_dialog(hwnd, sel->url);
+                        st->modal_open = false;
+                        st->last_clip_seq = GetClipboardSequenceNumber();
+                        if (updated) {
+                            ant_engine_start_task(sel);
+                            refresh_all_views(hwnd, st, true);
+                        }
                     }
                     break;
                 case IDM_TASK_RESTART:
@@ -1033,15 +1124,27 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                     break;
                 case IDM_TASK_DELETE:
                     if (sel) {
+                        if (sel->status == TASK_RECORDING) {
+                            if (MessageBoxW(hwnd, ant_tr(STR_CONFIRM_CANCEL_REC_MSG),
+                                            ant_tr(STR_CONFIRM_DEL_TITLE), MB_YESNO | MB_ICONWARNING) != IDYES) {
+                                break;
+                            }
+                        }
                         ant_app_remove_task(sel->id, false);
                         refresh_all_views(hwnd, st, true);
                     }
                     break;
                 case IDM_TASK_DELETE_FILE:
                     if (sel) {
+                        const wchar_t *msg_ptr = NULL;
                         wchar_t q[384];
-                        swprintf(q, 384, ant_tr(STR_CONFIRM_DEL_MSG), sel->filename);
-                        if (MessageBoxW(hwnd, q, ant_tr(STR_CONFIRM_DEL_TITLE), MB_YESNO | MB_ICONQUESTION) == IDYES) {
+                        if (sel->status == TASK_RECORDING) {
+                            msg_ptr = ant_tr(STR_CONFIRM_CANCEL_REC_MSG);
+                        } else {
+                            swprintf(q, 384, ant_tr(STR_CONFIRM_DEL_MSG), sel->filename);
+                            msg_ptr = q;
+                        }
+                        if (MessageBoxW(hwnd, msg_ptr, ant_tr(STR_CONFIRM_DEL_TITLE), MB_YESNO | MB_ICONQUESTION) == IDYES) {
                             ant_app_remove_task(sel->id, true);
                             refresh_all_views(hwnd, st, true);
                         }
@@ -1112,6 +1215,14 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                     st->last_clip_seq = GetClipboardSequenceNumber();
                     ant_app_save_settings();
                     refresh_all_views(hwnd, st, false);
+                    break;
+                case IDM_TOOLS_COOKIE_GUIDE:
+                    if (!st->modal_open) {
+                        st->modal_open = true;
+                        ant_show_cookie_guide_dialog(hwnd, NULL);
+                        st->modal_open = false;
+                        st->last_clip_seq = GetClipboardSequenceNumber();
+                    }
                     break;
                 case IDM_TOOLS_SETTINGS:
                     if (!st->modal_open) {

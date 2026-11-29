@@ -18,6 +18,8 @@
 #define IDM_TASK_OPEN_FILE      1108
 #define IDM_TASK_COPY_URL       1109
 #define IDM_TASK_RESTART        1110
+#define IDM_TASK_STOP_SAVE      1111
+#define IDM_TASK_COOKIE_RETRY   1112
 
 #define IDM_VIEW_BASKET         1201
 #define IDM_VIEW_TOPMOST_BASKET 1202
@@ -28,11 +30,10 @@
 #define IDM_VIEW_MENU_POPUP     1207
 #define IDM_VIEW_LANG_ZH        1208
 #define IDM_VIEW_LANG_EN        1209
-#define IDM_VIEW_LANG_ZH        1208
-#define IDM_VIEW_LANG_EN        1209
 
 #define IDM_TOOLS_SETTINGS          1251
 #define IDM_TOOLS_CLIPBOARD_MONITOR 1252
+#define IDM_TOOLS_COOKIE_GUIDE      1253
 
 #define IDM_HELP_ABOUT          1301
 
@@ -60,6 +61,16 @@
 #define IDC_NEW_THREADS         2205
 #define IDC_NEW_LIMIT           2206
 #define IDC_NEW_AUTOSTART       2207
+#define IDC_NEW_BTN_PROBE       2208
+#define IDC_NEW_MEDIA_STATUS    2209
+#define IDC_NEW_QUALITY         2210
+#define IDC_NEW_EXPAND_LIST     2211
+#define IDC_NEW_OPEN_SETTINGS   2212
+#define IDC_NEW_ENTRIES_LIST    2213
+#define IDC_NEW_SELECT_ALL      2214
+#define IDC_NEW_SELECT_NONE     2215
+#define IDC_NEW_LIVE_MAX_MIN    2216
+#define IDC_NEW_COOKIE_GUIDE    2217
 #define IDC_NEW_OK              IDOK
 #define IDC_NEW_CANCEL          IDCANCEL
 
@@ -74,5 +85,46 @@
 #define IDC_SET_BASKET_TOP      2308
 #define IDC_SET_SHOW_SPLASH     2309
 #define IDC_SET_LANGUAGE        2310
+#define IDC_SET_TAB_GENERAL     2311
+#define IDC_SET_TAB_MEDIA       2312
+#define IDC_SET_CLIP_MEDIA      2313
+#define IDC_SET_TOOL_YTDLP_EDIT   2314
+#define IDC_SET_TOOL_YTDLP_BROWSE 2315
+#define IDC_SET_TOOL_YTDLP_DL     2316
+#define IDC_SET_TOOL_YTDLP_ST     2317
+#define IDC_SET_TOOL_FFMPEG_EDIT   2318
+#define IDC_SET_TOOL_FFMPEG_BROWSE 2319
+#define IDC_SET_TOOL_FFMPEG_DL     2320
+#define IDC_SET_TOOL_FFMPEG_ST     2321
+#define IDC_SET_TOOL_DENO_EDIT    2322
+#define IDC_SET_TOOL_DENO_BROWSE  2323
+#define IDC_SET_TOOL_DENO_DL      2324
+#define IDC_SET_TOOL_DENO_ST      2325
+#define IDC_SET_TOOL_DL_ALL       2326
+#define IDC_SET_TOOL_OPEN_DIR     2327
+#define IDC_SET_TOOL_PROGRESS     2328
+#define IDC_SET_PROXY_MODE        2329
+#define IDC_SET_PROXY_URL         2330
+#define IDC_SET_COOKIE_MODE       2331
+#define IDC_SET_COOKIE_FILE       2332
+#define IDC_SET_COOKIE_BROWSE     2333
+#define IDC_SET_COOKIE_GUIDE      2334
+#define IDC_SET_COOKIE_HINT       2335
+
+/* Cookie Guide Wizard Control IDs */
+#define IDC_CG_BTN_EDGE_EXT       2401
+#define IDC_CG_BTN_CHROME_EXT     2402
+#define IDC_CG_BTN_GITHUB         2403
+#define IDC_CG_BTN_IMPORT_AUTO    2404
+#define IDC_CG_BTN_PASTE          2405
+#define IDC_CG_BTN_BROWSE         2406
+#define IDC_CG_BTN_RESCAN         2407
+#define IDC_CG_CHK_MERGE          2408
+#define IDC_CG_BTN_FIREFOX        2409
+#define IDC_CG_BTN_CLEAR          2410
+#define IDC_CG_LBL_AUTO_FOUND     2411
+#define IDC_CG_LBL_STATUS         2412
+#define IDC_CG_LBL_FIREFOX_ST     2413
+#define IDC_CG_BTN_OPEN_SITE      2414
 
 #endif /* ANT_RESOURCE_H */

@@ -7,7 +7,7 @@
 #define ANT_META_VERSION 1U
 
 #define ANT_DB_MAGIC     0x42444E41U /* 'ANDB' */
-#define ANT_DB_VERSION   1U
+#define ANT_DB_VERSION   2U
 
 bool ant_storage_ensure_dir(const wchar_t *dir_path);
 bool ant_storage_preallocate(const wchar_t *part_path, uint64_t size, wchar_t *err_buf, size_t err_cap);

@@ -20,7 +20,8 @@ static bool task_matches_category(const AntTask *t, AntCategory cat) {
     if (!t) return false;
     switch (cat) {
         case CAT_ALL:         return true;
-        case CAT_DOWNLOADING: return (t->status == TASK_DOWNLOADING || t->status == TASK_PROBING || t->status == TASK_QUEUED);
+        case CAT_DOWNLOADING: return (t->status == TASK_DOWNLOADING || t->status == TASK_PROBING ||
+                                      t->status == TASK_QUEUED || t->status == TASK_RECORDING);
         case CAT_PAUSED:      return (t->status == TASK_PAUSED || t->status == TASK_PAUSING);
         case CAT_COMPLETED:   return (t->status == TASK_COMPLETED);
         case CAT_ERROR:       return (t->status == TASK_ERROR);
@@ -54,6 +55,12 @@ static void draw_status_icon(HDC hdc, AntTaskStatus st, int cx, int cy, const An
             COLORREF col = c->text_secondary;
             ant_gfx_draw_line(hdc, x - 2.6f, y - 5.0f, x - 2.6f, y + 5.0f, col, 2.2f);
             ant_gfx_draw_line(hdc, x + 2.6f, y - 5.0f, x + 2.6f, y + 5.0f, col, 2.2f);
+            break;
+        }
+        case TASK_RECORDING: {
+            /* Pulsing red live-recording dot with subtle outer ring */
+            ant_gfx_fill_circle(hdc, x, y, 7.2f, RGB(230, 57, 70));
+            ant_gfx_fill_circle(hdc, x, y, 3.2f, RGB(255, 255, 255));
             break;
         }
         case TASK_ERROR: {
@@ -176,43 +183,61 @@ static void paint_task_list(HWND hwnd, TaskListState *st) {
             RECT r1 = { x1 + 4, y, x2 - 8, y + TL_ROW_H };
             DrawTextW(memDC, s->filename, -1, &r1, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
-            /* Col 2: Total Size */
+            /* Col 2: Total Size (or recorded size for live streams) */
             SelectObject(memDC, g_app.hFontSmall);
             SetTextColor(memDC, c->text_secondary);
             wchar_t s_tot[32];
-            if (s->total_size > 0) ant_format_bytes(s->total_size, s_tot, 32);
-            else ant_wstrcpy(s_tot, 32, ant_tr(STR_TL_UNKNOWN));
+            if (s->status == TASK_RECORDING) {
+                if (s->downloaded_bytes > 0) ant_format_bytes(s->downloaded_bytes, s_tot, 32);
+                else ant_wstrcpy(s_tot, 32, ant_tr(STR_TL_LIVE_STREAM));
+            } else if (s->total_size > 0) {
+                ant_format_bytes(s->total_size, s_tot, 32);
+            } else {
+                ant_wstrcpy(s_tot, 32, ant_tr(STR_TL_UNKNOWN));
+            }
             RECT r2 = { x2, y, x3 - 8, y + TL_ROW_H };
             DrawTextW(memDC, s_tot, -1, &r2, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 
-            /* Col 3: Silky-smooth Anti-Aliased Progress Bar */
-            double pct = 0.0;
-            if (s->status == TASK_COMPLETED) pct = 100.0;
-            else if (s->total_size > 0) pct = (double)s->downloaded_bytes * 100.0 / (double)s->total_size;
-            if (pct > 100.0) pct = 100.0;
-
+            /* Col 3: Silky-smooth Anti-Aliased Progress Bar (or Live Recording Elapsed Bar) */
             RECT bar = { x3 + 8, y + 10, x4 - 8, y + TL_ROW_H - 10 };
             float brad = dark ? 5.0f : 2.5f;
             ant_gfx_round_rect(memDC, bar, brad, c->progress_track,
                                dark ? c->progress_track : c->border, dark ? 0.0f : 1.0f);
 
-            int bw = bar.right - bar.left;
-            int fw = (int)((double)bw * pct / 100.0);
-            if (fw > 0) {
-                if (fw < 10 && pct > 0.1) fw = 10;
-                if (fw > bw) fw = bw;
-                COLORREF fc = c->progress_done;
-                if (s->status == TASK_ERROR) fc = c->status_error;
-                else if (s->status == TASK_PAUSED || s->status == TASK_PAUSING) fc = c->progress_paused;
-                RECT fr = { bar.left, bar.top, bar.left + fw, bar.bottom };
-                ant_gfx_round_rect(memDC, fr, brad, fc, fc, 0.0f);
-            }
+            if (s->status == TASK_RECORDING) {
+                COLORREF rec_col = RGB(224, 52, 65);
+                ant_gfx_round_rect(memDC, bar, brad, rec_col, rec_col, 0.0f);
+                uint64_t rs = s->recorded_secs;
+                uint64_t rh = rs / 3600ULL, rm = (rs % 3600ULL) / 60ULL, rsec = rs % 60ULL;
+                wchar_t s_rec[48];
+                if (rh > 0) swprintf(s_rec, 48, L"● %llu:%02llu:%02llu", (unsigned long long)rh, (unsigned long long)rm, (unsigned long long)rsec);
+                else swprintf(s_rec, 48, L"● %02llu:%02llu", (unsigned long long)rm, (unsigned long long)rsec);
+                SetTextColor(memDC, RGB(255, 255, 255));
+                DrawTextW(memDC, s_rec, -1, &bar, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            } else {
+                double pct = 0.0;
+                if (s->status == TASK_COMPLETED) pct = 100.0;
+                else if (s->total_size > 0) pct = (double)s->downloaded_bytes * 100.0 / (double)s->total_size;
+                if (pct > 100.0) pct = 100.0;
 
-            wchar_t s_pct[32];
-            if (s->total_size > 0 || s->status == TASK_COMPLETED) swprintf(s_pct, 32, L"%.1f%%", pct);
-            else ant_wstrcpy(s_pct, 32, ant_tr(STR_TL_DOWNLOADING_ELLIPSIS));
-            SetTextColor(memDC, (dark || pct > 52.0) ? RGB(255, 255, 255) : c->text_primary);
-            DrawTextW(memDC, s_pct, -1, &bar, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                int bw = bar.right - bar.left;
+                int fw = (int)((double)bw * pct / 100.0);
+                if (fw > 0) {
+                    if (fw < 10 && pct > 0.1) fw = 10;
+                    if (fw > bw) fw = bw;
+                    COLORREF fc = c->progress_done;
+                    if (s->status == TASK_ERROR) fc = c->status_error;
+                    else if (s->status == TASK_PAUSED || s->status == TASK_PAUSING) fc = c->progress_paused;
+                    RECT fr = { bar.left, bar.top, bar.left + fw, bar.bottom };
+                    ant_gfx_round_rect(memDC, fr, brad, fc, fc, 0.0f);
+                }
+
+                wchar_t s_pct[32];
+                if (s->total_size > 0 || s->status == TASK_COMPLETED) swprintf(s_pct, 32, L"%.1f%%", pct);
+                else ant_wstrcpy(s_pct, 32, ant_tr(STR_TL_DOWNLOADING_ELLIPSIS));
+                SetTextColor(memDC, (dark || pct > 52.0) ? RGB(255, 255, 255) : c->text_primary);
+                DrawTextW(memDC, s_pct, -1, &bar, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
 
             /* Col 4: Live Speed */
             wchar_t s_spd[32];
@@ -226,9 +251,11 @@ static void paint_task_list(HWND hwnd, TaskListState *st) {
             if (s->status == TASK_COMPLETED) ant_wstrcpy(s_eta, 32, ant_tr(STR_TL_DONE));
             else if (s->status == TASK_ERROR) ant_wstrcpy(s_eta, 32, ant_tr(STR_TL_ERROR));
             else if (s->status == TASK_PAUSED) ant_wstrcpy(s_eta, 32, ant_tr(STR_TL_PAUSED));
+            else if (s->status == TASK_RECORDING) ant_wstrcpy(s_eta, 32, ant_tr(STR_TASK_ST_RECORDING));
             else ant_format_eta(s->eta_seconds, s_eta, 32);
             SetTextColor(memDC, (s->status == TASK_COMPLETED) ? c->status_ok :
-                                (s->status == TASK_ERROR ? c->status_error : c->text_secondary));
+                                (s->status == TASK_ERROR ? c->status_error :
+                                (s->status == TASK_RECORDING ? RGB(224, 52, 65) : c->text_secondary)));
             RECT r5 = { x5, y, x6, y + TL_ROW_H };
             DrawTextW(memDC, s_eta, -1, &r5, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 

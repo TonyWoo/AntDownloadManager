@@ -12,6 +12,10 @@ set(APP_SOURCES
     src/util/md4.c
     src/util/ed2k_link.c
     src/util/url_parser.c
+    src/util/json_min.c
+    src/util/cookie_util.c
+    src/util/media_detect.c
+    src/util/m3u8_parser.c
     src/util/ring_log.c
     src/util/i18n.c
     src/core/speed_meter.c
@@ -19,8 +23,12 @@ set(APP_SOURCES
     src/core/storage.c
     src/core/protocol.c
     src/core/http_client.c
+    src/core/sidecar.c
+    src/core/media_probe.c
     src/core/proto_http.c
     src/core/proto_ed2k.c
+    src/core/proto_hls.c
+    src/core/proto_ytdlp.c
     src/core/engine.c
     src/ui/gfx.c
     src/ui/theme.c
@@ -32,6 +40,7 @@ set(APP_SOURCES
     src/ui/log_panel.c
     src/ui/new_task_dlg.c
     src/ui/settings_dlg.c
+    src/ui/cookie_guide_dlg.c
     src/ui/about_dlg.c
     src/ui/splash_wnd.c
     src/ui/tray_icon.c
@@ -47,6 +56,7 @@ target_compile_definitions(${APP_NAME} PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0
 target_link_libraries(${APP_NAME} PRIVATE
     winhttp
     ws2_32
+    bcrypt
     comctl32
     comdlg32
     shell32
@@ -73,6 +83,10 @@ add_executable(test_core
     src/util/md4.c
     src/util/ed2k_link.c
     src/util/url_parser.c
+    src/util/json_min.c
+    src/util/cookie_util.c
+    src/util/media_detect.c
+    src/util/m3u8_parser.c
     src/util/ring_log.c
     src/util/i18n.c
     src/core/speed_meter.c
@@ -80,13 +94,17 @@ add_executable(test_core
     src/core/storage.c
     src/core/protocol.c
     src/core/http_client.c
+    src/core/sidecar.c
+    src/core/media_probe.c
     src/core/proto_http.c
     src/core/proto_ed2k.c
+    src/core/proto_hls.c
+    src/core/proto_ytdlp.c
     src/core/engine.c
 )
 target_include_directories(test_core PRIVATE src res)
 target_compile_definitions(test_core PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0601)
-target_link_libraries(test_core PRIVATE winhttp ws2_32 shlwapi shell32 advapi32 user32)
+target_link_libraries(test_core PRIVATE winhttp ws2_32 bcrypt shlwapi shell32 advapi32 user32)
 if(MSVC)
     target_compile_options(test_core PRIVATE /W4 /utf-8 /D_CRT_SECURE_NO_WARNINGS)
 elseif(MINGW)

@@ -13,11 +13,30 @@ void ant_utf8_to_wide(const char *utf8, wchar_t *out, size_t out_cap) {
     if (!out || out_cap == 0) return;
     out[0] = L'\0';
     if (!utf8 || !utf8[0]) return;
-    int n = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, out, (int)out_cap);
-    if (n <= 0) {
-        MultiByteToWideChar(CP_ACP, 0, utf8, -1, out, (int)out_cap);
+
+    int req = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8, -1, NULL, 0);
+    UINT cp = CP_UTF8;
+    DWORD flags = MB_ERR_INVALID_CHARS;
+    if (req <= 0) {
+        cp = CP_ACP;
+        flags = 0;
+        req = MultiByteToWideChar(cp, flags, utf8, -1, NULL, 0);
+    }
+    if (req <= 0) return;
+
+    if ((size_t)req <= out_cap) {
+        MultiByteToWideChar(cp, flags, utf8, -1, out, (int)out_cap);
+        out[out_cap - 1] = L'\0';
+        return;
+    }
+
+    wchar_t *tmp = (wchar_t *)malloc((size_t)req * sizeof(wchar_t));
+    if (!tmp) return;
+    if (MultiByteToWideChar(cp, flags, utf8, -1, tmp, req) > 0) {
+        wcsncpy(out, tmp, out_cap - 1);
     }
     out[out_cap - 1] = L'\0';
+    free(tmp);
 }
 
 void ant_wide_to_utf8(const wchar_t *wide, char *out, size_t out_cap) {
