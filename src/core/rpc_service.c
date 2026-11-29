@@ -1,4 +1,5 @@
 #include "core/rpc_service.h"
+#include "core/updater.h"
 #include "util/url_parser.h"
 #include <ctype.h>
 
@@ -223,6 +224,7 @@ static void write_settings_obj(AntJsonBuf *jb, const AntSettings *s) {
     ant_jb_kv_bool(jb, "basket_visible", s->basket_visible);
     ant_jb_kv_bool(jb, "basket_topmost", s->basket_topmost);
     ant_jb_kv_bool(jb, "show_splash", s->show_splash);
+    ant_jb_kv_bool(jb, "auto_check_update", s->auto_check_update);
     ant_jb_obj_end(jb);
 }
 
@@ -666,6 +668,9 @@ char *ant_rpc_dispatch(AntTaskManager *mgr,
             if (valid && ant_json_get_bool(params, "show_splash", &btmp)) {
                 cfg.show_splash = btmp;
             }
+            if (valid && ant_json_get_bool(params, "auto_check_update", &btmp)) {
+                cfg.auto_check_update = btmp;
+            }
 
             if (!valid) {
                 reply = make_error_resp(ANT_RPC_ERR_INVALID_PARAMS, "invalid_params", err_msg);
@@ -680,6 +685,65 @@ char *ant_rpc_dispatch(AntTaskManager *mgr,
                 ant_jb_obj_end(&jb);
                 reply = ant_jb_detach(&jb, NULL);
             }
+        }
+    } else if (strcmp(method, "update.check") == 0) {
+        wchar_t api_url[ANT_MAX_URL] = {0};
+        wchar_t cur_ver[64] = {0};
+        if (params) {
+            ant_json_get_wstr(params, "api_url", api_url, ANT_MAX_URL);
+            ant_json_get_wstr(params, "current_version", cur_ver, 64);
+        }
+
+        AntUpdateCheckResult chk;
+        if (!ant_updater_check_sync(api_url[0] ? api_url : NULL,
+                                    cur_ver[0] ? cur_ver : ANT_BRAND_VERSION, &chk)) {
+            wchar_t werr[256] = {0};
+            ant_updater_format_error(chk.error, chk.http_status, chk.win_error, werr, 256);
+            reply = make_werror_resp(ANT_RPC_ERR_INTERNAL, "update_check_failed",
+                                     werr[0] ? werr : L"Update check failed");
+        } else {
+            AntJsonBuf jb;
+            ant_jb_init(&jb, 1024);
+            ant_jb_obj_begin(&jb);
+            ant_jb_kv_bool(&jb, "ok", true);
+            ant_jb_key(&jb, "result");
+            ant_jb_obj_begin(&jb);
+            ant_jb_kv_wstr(&jb, "current_version", cur_ver[0] ? cur_ver : ANT_BRAND_VERSION);
+            ant_jb_kv_bool(&jb, "has_update", chk.has_update);
+            ant_jb_kv_wstr(&jb, "tag_name", chk.info.tag_name);
+            ant_jb_kv_wstr(&jb, "release_name", chk.info.release_name);
+            ant_jb_kv_wstr(&jb, "published_at", chk.info.published_at);
+            ant_jb_kv_wstr(&jb, "html_url", chk.info.html_url);
+            ant_jb_kv_wstr(&jb, "release_notes", chk.info.release_notes);
+
+            ant_jb_key(&jb, "gui_asset");
+            if (chk.info.asset_url[0]) {
+                ant_jb_obj_begin(&jb);
+                ant_jb_kv_wstr(&jb, "name", chk.info.asset_name);
+                ant_jb_kv_wstr(&jb, "url", chk.info.asset_url);
+                ant_jb_kv_u64(&jb, "size", chk.info.asset_size);
+                ant_jb_kv_str(&jb, "sha256", chk.info.asset_sha256);
+                ant_jb_obj_end(&jb);
+            } else {
+                ant_jb_null(&jb);
+            }
+
+            ant_jb_key(&jb, "cli_asset");
+            if (chk.info.cli_asset_url[0]) {
+                ant_jb_obj_begin(&jb);
+                ant_jb_kv_wstr(&jb, "name", chk.info.cli_asset_name);
+                ant_jb_kv_wstr(&jb, "url", chk.info.cli_asset_url);
+                ant_jb_kv_u64(&jb, "size", chk.info.cli_asset_size);
+                ant_jb_kv_str(&jb, "sha256", chk.info.cli_asset_sha256);
+                ant_jb_obj_end(&jb);
+            } else {
+                ant_jb_null(&jb);
+            }
+
+            ant_jb_kv_wstr(&jb, "checksum_asset", chk.info.checksum_asset_name);
+            ant_jb_obj_end(&jb);
+            ant_jb_obj_end(&jb);
+            reply = ant_jb_detach(&jb, NULL);
         }
     } else {
         reply = make_error_resp(ANT_RPC_ERR_METHOD_NOT_FOUND, "method_not_found", "Unknown RPC method");

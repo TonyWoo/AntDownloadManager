@@ -47,6 +47,8 @@ void ant_tm_load_settings(AntSettings *out) {
     out->basket_topmost = true;
     out->clipboard_monitor = true;
     out->show_splash = true;
+    out->auto_check_update = true;
+    out->skip_update_version[0] = L'\0';
     out->lang = ANT_LANG_ZH_CN;
     ant_wstrcpy(out->clipboard_exts, 512, ANT_DEFAULT_MONITOR_EXTS);
 
@@ -88,6 +90,9 @@ void ant_tm_load_settings(AntSettings *out) {
     } else {
         ant_wstrcpy(out->clipboard_exts, 512, buf);
     }
+
+    out->auto_check_update = GetPrivateProfileIntW(L"Update", L"AutoCheck", 1, ini) != 0;
+    GetPrivateProfileStringW(L"Update", L"SkipVersion", L"", out->skip_update_version, 64, ini);
 }
 
 void ant_tm_save_settings(const AntSettings *s) {
@@ -107,6 +112,9 @@ void ant_tm_save_settings(const AntSettings *s) {
 
     WritePrivateProfileStringW(L"Clipboard", L"Enabled", s->clipboard_monitor ? L"1" : L"0", ini);
     WritePrivateProfileStringW(L"Clipboard", L"Extensions", s->clipboard_exts, ini);
+
+    WritePrivateProfileStringW(L"Update", L"AutoCheck", s->auto_check_update ? L"1" : L"0", ini);
+    WritePrivateProfileStringW(L"Update", L"SkipVersion", s->skip_update_version, ini);
 }
 
 bool ant_tm_init(AntTaskManager *mgr, HWND notify_hwnd, bool persist_tasks) {

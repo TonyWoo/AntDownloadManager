@@ -16,6 +16,8 @@ static void copy_settings_to_app(const AntSettings *s) {
     g_app.clipboard_monitor = s->clipboard_monitor;
     ant_wstrcpy(g_app.clipboard_exts, 512, s->clipboard_exts);
     g_app.show_splash       = s->show_splash;
+    g_app.auto_check_update = s->auto_check_update;
+    ant_wstrcpy(g_app.skip_update_version, 64, s->skip_update_version);
 }
 
 static void copy_app_to_settings(AntSettings *s) {
@@ -27,6 +29,8 @@ static void copy_app_to_settings(AntSettings *s) {
     s->clipboard_monitor = g_app.clipboard_monitor;
     ant_wstrcpy(s->clipboard_exts, 512, g_app.clipboard_exts);
     s->show_splash       = g_app.show_splash;
+    s->auto_check_update = g_app.auto_check_update;
+    ant_wstrcpy(s->skip_update_version, 64, g_app.skip_update_version);
     s->lang              = ant_i18n_get_lang();
 }
 
@@ -76,6 +80,7 @@ void ant_app_init(HINSTANCE hInst) {
     g_app.basket_topmost = true;
     g_app.clipboard_monitor = true;
     g_app.show_splash = true;
+    g_app.auto_check_update = true;
     g_app.current_category = CAT_ALL;
     ant_wstrcpy(g_app.clipboard_exts, 512, ANT_DEFAULT_MONITOR_EXTS);
 

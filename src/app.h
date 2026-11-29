@@ -28,6 +28,8 @@ typedef struct {
     bool clipboard_monitor;
     wchar_t clipboard_exts[512];
     bool show_splash;
+    bool auto_check_update;
+    wchar_t skip_update_version[64];
     bool exiting;
 } AntApp;
 

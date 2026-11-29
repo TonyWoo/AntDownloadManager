@@ -39,4 +39,14 @@
 #define ANT_BRAND_CLI_EXE_A       "antget-cli.exe"
 #define ANT_BRAND_CLI_DESC_A      "AntGet CLI & MCP Server"
 
+/* GitHub Releases Auto-Update Source */
+#define ANT_BRAND_GITHUB_OWNER    L"TonyWoo"
+#define ANT_BRAND_GITHUB_REPO     L"AntDownloadManager"
+#define ANT_BRAND_GITHUB_SLUG     ANT_BRAND_GITHUB_OWNER L"/" ANT_BRAND_GITHUB_REPO
+#define ANT_BRAND_RELEASES_API    L"https://api.github.com/repos/" ANT_BRAND_GITHUB_SLUG L"/releases/latest"
+#define ANT_BRAND_RELEASES_PAGE   L"https://github.com/" ANT_BRAND_GITHUB_SLUG L"/releases"
+#define ANT_BRAND_EXE_W           ANT_BRAND_EN L".exe"
+#define ANT_BRAND_CLI_NAME_W      L"antget-cli"
+#define ANT_BRAND_CLI_EXE_W       L"antget-cli.exe"
+
 #endif /* ANT_APP_BRAND_H */

@@ -1,5 +1,6 @@
 #include "cli/cli_cmd.h"
 #include "cli/mcp_server.h"
+#include "core/updater.h"
 
 static volatile LONG g_cancel_flag = 0;
 
@@ -55,6 +56,20 @@ static int run_mcp_subcmd(int argc, wchar_t **argv, const AntCliGlobalOpts *gopt
 int wmain(int argc, wchar_t **argv) {
     SetConsoleOutputCP(CP_UTF8);
     SetConsoleCP(CP_UTF8);
+    if (argc >= 4 && wcscmp(argv[1], L"--apply-update") == 0) {
+        DWORD old_pid = (DWORD)_wtol(argv[2]);
+        const wchar_t *target_gui = (argv[3][0] != L'\0') ? argv[3] : NULL;
+        const wchar_t *staged_cli = (argc >= 5 && argv[4][0] != L'\0') ? argv[4] : NULL;
+        const wchar_t *target_cli = (argc >= 6 && argv[5][0] != L'\0') ? argv[5] : NULL;
+        bool relaunch_gui = (argc >= 7) ? (_wtol(argv[6]) != 0) : false;
+        return ant_updater_run_apply_mode_ex(old_pid, target_gui, staged_cli, target_cli, relaunch_gui);
+    }
+    if (argc >= 4 && wcscmp(argv[1], L"--cleanup-update") == 0) {
+        DWORD helper_pid = (DWORD)_wtol(argv[2]);
+        ant_updater_run_cleanup_paths(helper_pid, argc - 3, (const wchar_t *const *)(argv + 3));
+        return 0;
+    }
+
     SetConsoleCtrlHandler(console_ctrl_handler, TRUE);
 
     AntCliGlobalOpts gopts;

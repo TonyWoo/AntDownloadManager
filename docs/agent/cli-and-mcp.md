@@ -13,7 +13,7 @@
 | :--- | :--- |
 | `src/util/json.[ch]` | 纯 C11 零依赖 UTF-8/UTF-16 JSON 解析器（含 `\uXXXX` 代理对与 64 层深度限制）与自动逗号追踪构建器 |
 | `src/core/task_manager.[ch]` | UI 无关核心任务管理器（`mgr->lock` 保护任务表、`tasks.dat`、`settings.ini`、快照/日志拷贝及 `ant_tm_probe_url`） |
-| `src/core/rpc_service.[ch]` | 统一 JSON 请求分派器（`ping`, `url.probe`, `task.add`, `task.list`, `task.get`, `task.control`, `task.remove`, `task.logs`, `stats.get`, `config.get/set`） |
+| `src/core/rpc_service.[ch]` | 统一 JSON 请求分派器（`ping`, `url.probe`, `task.add`, `task.list`, `task.get`, `task.control`, `task.remove`, `task.logs`, `stats.get`, `config.get/set`, `update.check`） |
 | `src/core/ipc_pipe.[ch]` | Win32 Overlapped Named Pipe 服务端/客户端，4 字节小端长度前缀帧，**当前登录用户 SID DACL + `PIPE_REJECT_REMOTE_CLIENTS`** |
 | `src/cli/cli_backend.[ch]` | 统一后端路由（方案 A）：优先连 IPC → 自动后台拉起 `AntGet.exe --tray`（`bInheritHandles = FALSE` 防管道泄漏）→ 优雅回退进程内 `AntTaskManager` |
 | `src/cli/cli_cmd.[ch]`, `src/cli/cli_main.c` | `wmain` UTF-16 参数解析、UTF-8 控制台输出、`Ctrl+C` 断点保存与全部 CLI 子命令 |
@@ -28,7 +28,7 @@
 ## 4. MCP Tools & Resources 清单
 
 - **协议版本协商**：支持 `2024-11-05` / `2025-03-26` / `2025-06-18`，`notifications/*` 严格静默不回包。
-- **9 个 Tools**：`antget_probe_url`, `antget_add_download`（支持 `wait=true` 同步等待）, `antget_list_tasks`, `antget_get_task`, `antget_wait_task`, `antget_control_task`, `antget_remove_task`（默认 `delete_files=false`）, `antget_get_task_logs`, `antget_get_stats`。
+- **10 个 Tools**：`antget_probe_url`, `antget_add_download`（支持 `wait=true` 同步等待）, `antget_list_tasks`, `antget_get_task`, `antget_wait_task`, `antget_control_task`, `antget_remove_task`（默认 `delete_files=false`）, `antget_get_task_logs`, `antget_get_stats`, `antget_check_update`（只读查询发布版本）。
 - **4 类 Resources**：`antget://tasks`, `antget://config`, `antget://tasks/{id}`, `antget://tasks/{id}/logs`（附 `resources/templates/list`）。
 
 ## 5. 端到端自测

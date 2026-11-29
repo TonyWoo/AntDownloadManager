@@ -9,6 +9,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CORE_SOURCES
     src/util/crc32.c
     src/util/md4.c
+    src/util/sha256.c
     src/util/ed2k_link.c
     src/util/url_parser.c
     src/util/ring_log.c
@@ -22,6 +23,7 @@ set(CORE_SOURCES
     src/core/proto_http.c
     src/core/proto_ed2k.c
     src/core/engine.c
+    src/core/updater.c
     src/core/task_manager.c
     src/core/rpc_service.c
     src/core/ipc_pipe.c
@@ -41,6 +43,7 @@ set(UI_SOURCES
     src/ui/new_task_dlg.c
     src/ui/settings_dlg.c
     src/ui/about_dlg.c
+    src/ui/update_dlg.c
     src/ui/splash_wnd.c
     src/ui/tray_icon.c
     src/ui/drop_basket.c

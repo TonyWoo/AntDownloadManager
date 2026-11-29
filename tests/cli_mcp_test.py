@@ -27,6 +27,7 @@ TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, TESTS_DIR)
 import range_test_server as rts
 import ed2k_test_server as ets
+import update_test_server as uts
 
 
 def sha256_file(path: str) -> str:
@@ -309,6 +310,7 @@ def run_self_test(cli_bin: str):
                     "antget_probe_url", "antget_add_download", "antget_list_tasks",
                     "antget_get_task", "antget_wait_task", "antget_control_task",
                     "antget_remove_task", "antget_get_task_logs", "antget_get_stats",
+                    "antget_check_update",
                 }
                 assert expected_tools.issubset(tool_names), f"Missing tools: {expected_tools - tool_names}"
                 print(f"[PASS] 4b. MCP tools/list verified ({len(tool_names)} tools)")
@@ -449,10 +451,43 @@ def run_self_test(cli_bin: str):
                 })
                 assert r_probe["result"]["isError"] is False
                 assert json.loads(r_probe["result"]["content"][0]["text"])["protocol"] == "eD2k"
+
+                # 5b. CLI update --check + MCP antget_check_update against mock releases API
+                upd_state = uts.MockReleaseState()
+                upd_srv = ets.http.server.ThreadingHTTPServer(("127.0.0.1", 0), uts.make_handler(upd_state)) if hasattr(ets, "http") else None
+                if upd_srv is None:
+                    import http.server as _hs
+                    upd_srv = _hs.ThreadingHTTPServer(("127.0.0.1", 0), uts.make_handler(upd_state))
+                upd_state.port = upd_srv.server_address[1]
+                upd_thread = threading.Thread(target=upd_srv.serve_forever, daemon=True)
+                upd_thread.start()
+                try:
+                    api_url = f"http://127.0.0.1:{upd_state.port}/releases/dual-sums"
+                    rc_upd, upd_out, upd_err = run_cli(
+                        cli_bin, ["--json", "update", "--check", "--api-url", api_url]
+                    )
+                    assert rc_upd == 0, f"antget-cli update --check failed: {upd_out} {upd_err}"
+                    upd_json = json.loads(upd_out)
+                    assert upd_json["ok"] is True
+                    assert upd_json["tag_name"] == "v1.6.0"
+                    assert upd_json["asset_name"] == "AntGet.exe"
+                    assert upd_json["cli_asset_name"] == "antget-cli.exe"
+
+                    mcp_upd = mcp_st.call("tools/call", {
+                        "name": "antget_check_update",
+                        "arguments": {"api_url": api_url}
+                    })
+                    assert mcp_upd["result"]["isError"] is False, mcp_upd
+                    mcp_upd_data = json.loads(mcp_upd["result"]["content"][0]["text"])
+                    assert mcp_upd_data["tag_name"] == "v1.6.0"
+                    assert mcp_upd_data["cli_asset"]["name"] == "antget-cli.exe"
+                finally:
+                    upd_srv.shutdown()
+                    upd_srv.server_close()
             finally:
                 st_rc, st_err = mcp_st.close()
                 assert st_rc == 0, f"MCP standalone exited with {st_rc}: {st_err}"
-            print("[PASS] 5. MCP standalone mode verified")
+            print("[PASS] 5. MCP standalone mode & update --check / antget_check_update verified")
 
             print("\n[ALL PASSED] CLI + Daemon IPC + MCP E2E verification succeeded!")
     finally:

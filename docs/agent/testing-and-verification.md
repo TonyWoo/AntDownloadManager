@@ -22,7 +22,7 @@ build\test_core.exe
 - `test_json`：纯 C11 JSON 读写往返、UTF-8 BOM、UTF-16 中文与 `\uXXXX` 代理对解码、控制字符转义、科学计数法、NaN/Inf 保护、重复键覆盖、64 层深度限制与各类畸形/非法代理对拒绝。
 - `test_task_manager_and_rpc`：全量限速单位/分类别名解析、`AntTaskManager` 生命周期、路径穿越文件名清洗、线程数钳位、`url.probe` / `task.add` / `task.list` / `task.get` / `task.control` / `task.logs`（按线程过滤与尾行截断）/ `stats.get` / `config.get/set`（含临时模式不污染用户配置）及 JSON-RPC 错误码（`-32700` ~ `-32003`）。
 - `test_ipc_pipe_loopback`：默认管道命名校验、Win32 Named Pipe 环回通信（当前用户 DACL）、UTF-8 中文文件名往返、100 KB 跨块大帧校验、8 线程 × 10 请求（80 并发）压力测试与停服后 `UNAVAILABLE` 返回。
-- `test_mcp_protocol`：进程内 C 单元测试覆盖 `ant_mcp_dispatch_line`（协议版本协商、通知静默不回包、字符串/整数/null ID、畸形 JSON/未知方法/未知工具错误码、9 Tools schema & annotations 完整性、`resources/list` / `resources/templates/list` / `resources/read` 与 `file://` 安全拦截）。
+- `test_mcp_protocol`：进程内 C 单元测试覆盖 `ant_mcp_dispatch_line`（协议版本协商、通知静默不回包、字符串/整数/null ID、畸形 JSON/未知方法/未知工具错误码、10 Tools schema & annotations 完整性、`resources/list` / `resources/templates/list` / `resources/read` 与 `file://` 安全拦截）。
 
 > 原则：新增任何不依赖窗口句柄的解析、状态机或算法逻辑，都应暴露在 `src/util/` 或 `src/core/` 并在 `tests/test_core.c` 补充 `ASSERT_TRUE` 用例。
 
@@ -31,6 +31,7 @@ build\test_core.exe
 ```bat
 python tests\range_test_server.py --self-test build\test_core.exe
 python tests\ed2k_test_server.py --self-test build\test_core.exe
+python tests\update_test_server.py --self-test build\test_core.exe
 python tests\cli_mcp_test.py --self-test build\antget-cli.exe
 ```
 

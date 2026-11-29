@@ -6,6 +6,7 @@
 #include "resource.h"
 #include "core/engine.h"
 #include "core/storage.h"
+#include "core/updater.h"
 #include "ui/task_list.h"
 #include "ui/block_map_ctrl.h"
 #include "ui/thread_view_ctrl.h"
@@ -14,6 +15,7 @@
 #include "ui/new_task_dlg.h"
 #include "ui/settings_dlg.h"
 #include "ui/about_dlg.h"
+#include "ui/update_dlg.h"
 #include "ui/tray_icon.h"
 #include "ui/drop_basket.h"
 #include "util/url_parser.h"
@@ -21,6 +23,7 @@
 
 #define TIMER_UI_REFRESH      101
 #define TIMER_CLIPBOARD_CHECK 102
+#define TIMER_AUTO_UPDATE     103
 #define TOOLBAR_H        48
 #define LEFT_SIDEBAR_W   178
 #define SPLITTER_H       8
@@ -336,6 +339,7 @@ static void show_app_popup_menu(HWND hwnd, HWND hwndBtn) {
     AppendMenuW(hMenu, MF_STRING, IDM_TOOLS_SETTINGS, ant_tr(STR_MENU_SETTINGS_ACCEL));
 
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(hMenu, MF_STRING, IDM_HELP_CHECK_UPDATE, ant_tr(STR_MENU_CHECK_UPDATE));
     AppendMenuW(hMenu, MF_STRING, IDM_HELP_ABOUT, ant_tr(STR_MENU_ABOUT));
     AppendMenuW(hMenu, MF_STRING, IDM_FILE_EXIT, ant_tr(STR_MENU_EXIT));
 
@@ -792,7 +796,13 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             st->last_clip_tick = GetTickCount();
             st->clipboard_listener_ok = AddClipboardFormatListener(hwnd) != FALSE;
 
+            /* Allow WM_COPYDATA from standard-integrity browsers if AntGet runs elevated */
+            ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, NULL);
+
             SetTimer(hwnd, TIMER_UI_REFRESH, ANT_UI_TIMER_MS, NULL);
+            if (g_app.auto_check_update) {
+                SetTimer(hwnd, TIMER_AUTO_UPDATE, 3500, NULL);
+            }
             return 0;
         }
         case WM_GETMINMAXINFO: {
@@ -932,8 +942,34 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             } else if (wParam == TIMER_CLIPBOARD_CHECK && st) {
                 KillTimer(hwnd, TIMER_CLIPBOARD_CHECK);
                 handle_clipboard_check(hwnd, st);
+            } else if (wParam == TIMER_AUTO_UPDATE && st) {
+                KillTimer(hwnd, TIMER_AUTO_UPDATE);
+                if (g_app.auto_check_update && !g_app.exiting) {
+                    ant_updater_check_async(hwnd, NULL, true);
+                }
             }
             return 0;
+        case WM_APP_UPDATE_CHECK_DONE: {
+            bool silent = (wParam != 0);
+            AntUpdateCheckResult *res = (AntUpdateCheckResult *)lParam;
+            if (res && silent && st && !g_app.exiting && !st->modal_open &&
+                res->error == ANT_UPD_OK && res->has_update) {
+                bool skipped = (g_app.skip_update_version[0] != L'\0' &&
+                                _wcsicmp(g_app.skip_update_version, res->info.tag_name) == 0);
+                if (!skipped) {
+                    st->modal_open = true;
+                    bool apply_started = ant_show_update_dialog_result(hwnd, &res->info);
+                    st->modal_open = false;
+                    st->last_clip_seq = GetClipboardSequenceNumber();
+                    if (apply_started) {
+                        g_app.exiting = true;
+                        DestroyWindow(hwnd);
+                    }
+                }
+            }
+            free(res);
+            return 0;
+        }
         case WM_APP_TASK_EVENT: {
             if (!st) return 0;
             uint32_t tid = (uint32_t)lParam;
@@ -968,23 +1004,6 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             refresh_all_views(hwnd, st, true);
             return 0;
         }
-        case WM_COPYDATA: {
-            const COPYDATASTRUCT *cds = (const COPYDATASTRUCT *)lParam;
-            if (st && cds && cds->dwData == ANT_COPYDATA_OPEN_URL && cds->lpData && cds->cbData >= sizeof(wchar_t)) {
-                size_t wlen = cds->cbData / sizeof(wchar_t);
-                wchar_t url[ANT_MAX_URL] = {0};
-                if (wlen >= ANT_MAX_URL) wlen = ANT_MAX_URL - 1;
-                memcpy(url, cds->lpData, wlen * sizeof(wchar_t));
-                url[wlen] = L'\0';
-                ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
-                SetForegroundWindow(hwnd);
-                if (ant_is_supported_url(url)) {
-                    open_new_task_flow(hwnd, st, url);
-                }
-                return TRUE;
-            }
-            break;
-        }
         case WM_APP_TRAY_ICON:
             if (lParam == WM_LBUTTONDBLCLK) {
                 ShowWindow(hwnd, SW_RESTORE);
@@ -993,6 +1012,44 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 ant_tray_show_context_menu(hwnd);
             }
             return 0;
+        case WM_COPYDATA: {
+            const COPYDATASTRUCT *cds = (const COPYDATASTRUCT *)lParam;
+            if (!cds || cds->dwData != ANT_COPYDATA_OPEN_URL ||
+                !cds->lpData || cds->cbData < sizeof(wchar_t) ||
+                cds->cbData > ANT_MAX_URL * sizeof(wchar_t) ||
+                (cds->cbData % sizeof(wchar_t)) != 0) {
+                return FALSE;
+            }
+            wchar_t raw[ANT_MAX_URL];
+            size_t wchars = cds->cbData / sizeof(wchar_t);
+            if (wchars >= ANT_MAX_URL) wchars = ANT_MAX_URL - 1;
+            memcpy(raw, cds->lpData, wchars * sizeof(wchar_t));
+            raw[wchars] = L'\0';
+
+            wchar_t norm[ANT_MAX_URL];
+            if (!ant_normalize_launch_url(raw, norm, ANT_MAX_URL)) {
+                return FALSE;
+            }
+            size_t len = wcslen(norm) + 1;
+            wchar_t *copy = (wchar_t *)malloc(len * sizeof(wchar_t));
+            if (!copy) return FALSE;
+            memcpy(copy, norm, len * sizeof(wchar_t));
+            if (!PostMessageW(hwnd, WM_APP_OPEN_URL, 0, (LPARAM)copy)) {
+                free(copy);
+                return FALSE;
+            }
+            return TRUE;
+        }
+        case WM_APP_OPEN_URL: {
+            wchar_t *launch_url = (wchar_t *)lParam;
+            if (launch_url) {
+                ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+                SetForegroundWindow(hwnd);
+                open_new_task_flow(hwnd, st, launch_url);
+                free(launch_url);
+            }
+            return 0;
+        }
         case WM_APP_SHOW_MAIN:
             ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
             SetForegroundWindow(hwnd);
@@ -1146,6 +1203,18 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                     ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
                     SetForegroundWindow(hwnd);
                     break;
+                case IDM_HELP_CHECK_UPDATE:
+                    if (!st->modal_open) {
+                        st->modal_open = true;
+                        bool apply_started = ant_show_update_dialog_check(hwnd);
+                        st->modal_open = false;
+                        st->last_clip_seq = GetClipboardSequenceNumber();
+                        if (apply_started) {
+                            g_app.exiting = true;
+                            DestroyWindow(hwnd);
+                        }
+                    }
+                    break;
                 case IDM_HELP_ABOUT:
                     if (!st->modal_open) {
                         st->modal_open = true;
@@ -1176,6 +1245,7 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         case WM_DESTROY:
             KillTimer(hwnd, TIMER_UI_REFRESH);
             KillTimer(hwnd, TIMER_CLIPBOARD_CHECK);
+            KillTimer(hwnd, TIMER_AUTO_UPDATE);
             if (st && st->clipboard_listener_ok) {
                 RemoveClipboardFormatListener(hwnd);
                 st->clipboard_listener_ok = false;

@@ -28,13 +28,12 @@
 #define IDM_VIEW_MENU_POPUP     1207
 #define IDM_VIEW_LANG_ZH        1208
 #define IDM_VIEW_LANG_EN        1209
-#define IDM_VIEW_LANG_ZH        1208
-#define IDM_VIEW_LANG_EN        1209
 
 #define IDM_TOOLS_SETTINGS          1251
 #define IDM_TOOLS_CLIPBOARD_MONITOR 1252
 
 #define IDM_HELP_ABOUT          1301
+#define IDM_HELP_CHECK_UPDATE   1302
 
 /* Control IDs */
 #define IDC_TOOLBAR             2001
@@ -74,5 +73,17 @@
 #define IDC_SET_BASKET_TOP      2308
 #define IDC_SET_SHOW_SPLASH     2309
 #define IDC_SET_LANGUAGE        2310
+#define IDC_SET_AUTO_UPDATE     2311
+
+/* About Dialog Control IDs */
+#define IDC_ABOUT_CHECK_UPDATE  2351
+
+/* Update Dialog Control IDs */
+#define IDC_UPD_NOTES           2401
+#define IDC_UPD_BTN_UPDATE      2402
+#define IDC_UPD_BTN_SKIP        2403
+#define IDC_UPD_BTN_LATER       2404
+#define IDC_UPD_BTN_BROWSER     2405
+#define IDC_UPD_BTN_RETRY       2406
 
 #endif /* ANT_RESOURCE_H */

@@ -72,6 +72,92 @@ bool ant_is_supported_url(const wchar_t *text) {
     return false;
 }
 
+bool ant_normalize_launch_url(const wchar_t *raw, wchar_t *out_url, size_t out_cap) {
+    if (!raw || !out_url || out_cap == 0) return false;
+    out_url[0] = L'\0';
+
+    const wchar_t *start = raw;
+    while (*start == L' ' || *start == L'\t' || *start == L'\r' || *start == L'\n') start++;
+    size_t len = wcslen(start);
+    while (len > 0 && (start[len - 1] == L' ' || start[len - 1] == L'\t' ||
+                       start[len - 1] == L'\r' || start[len - 1] == L'\n')) {
+        len--;
+    }
+    if (len >= 2 && start[0] == L'"' && start[len - 1] == L'"') {
+        start++;
+        len -= 2;
+        while (len > 0 && (*start == L' ' || *start == L'\t')) {
+            start++;
+            len--;
+        }
+        while (len > 0 && (start[len - 1] == L' ' || start[len - 1] == L'\t')) {
+            len--;
+        }
+    }
+    if (len == 0 || len >= ANT_MAX_URL || len >= out_cap) return false;
+
+    wchar_t buf[ANT_MAX_URL];
+    memcpy(buf, start, len * sizeof(wchar_t));
+    buf[len] = L'\0';
+
+    /* Normalize browser percent-encoded pipe separators (%7C) in eD2k protocol handoffs */
+    if (_wcsnicmp(buf, L"ed2k://", 7) == 0) {
+        wchar_t norm[ANT_MAX_URL];
+        size_t o = 0;
+        for (size_t i = 0; buf[i] && o + 1 < ANT_MAX_URL; i++) {
+            if (buf[i] == L'%' && buf[i + 1] == L'7' &&
+                (buf[i + 2] == L'C' || buf[i + 2] == L'c')) {
+                norm[o++] = L'|';
+                i += 2;
+            } else {
+                norm[o++] = buf[i];
+            }
+        }
+        norm[o] = L'\0';
+        while (o >= 3 && norm[o - 1] == L'/' && norm[o - 2] == L'/') {
+            norm[--o] = L'\0';
+        }
+        if (o >= out_cap) return false;
+        ant_wstrcpy(buf, ANT_MAX_URL, norm);
+    }
+
+    if (ant_is_http_url(buf)) {
+        AntParsedUrl parsed;
+        if (!ant_parse_url(buf, &parsed)) return false;
+    } else if (!ant_is_supported_url(buf)) {
+        return false;
+    }
+
+    ant_wstrcpy(out_url, out_cap, buf);
+    return true;
+}
+
+void ant_parse_cmdline_args(int argc, const wchar_t *const *argv, AntCmdLineOptions *out) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    if (!argv || argc <= 1) return;
+
+    for (int i = 1; i < argc; i++) {
+        const wchar_t *arg = argv[i];
+        if (!arg || !arg[0]) continue;
+        if (_wcsicmp(arg, L"--minimized") == 0 ||
+            _wcsicmp(arg, L"-m") == 0 ||
+            _wcsicmp(arg, L"/minimized") == 0 ||
+            _wcsicmp(arg, L"--tray") == 0 ||
+            _wcsicmp(arg, L"--background") == 0) {
+            out->start_minimized = true;
+            continue;
+        }
+        if (!out->has_url) {
+            wchar_t norm[ANT_MAX_URL];
+            if (ant_normalize_launch_url(arg, norm, ANT_MAX_URL)) {
+                ant_wstrcpy(out->url, ANT_MAX_URL, norm);
+                out->has_url = true;
+            }
+        }
+    }
+}
+
 bool ant_extract_clipboard_url(const wchar_t *text, wchar_t *out_url, size_t out_cap) {
     if (!text || !out_url || out_cap == 0) return false;
     out_url[0] = L'\0';

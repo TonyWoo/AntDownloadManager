@@ -46,6 +46,13 @@
 - 单测 (`test_core.exe`)：`-lwinhttp -lws2_32 -lshlwapi -lshell32 -ladvapi32 -luser32`（控制台子系统 `-static-libgcc`）。
 - **零外部依赖核验**：新增系统库后运行 `objdump -p build\AntGet.exe | findstr "DLL Name"` 与 `objdump -p build\antget-cli.exe | findstr "DLL Name"`，确认导入表仅包含 Windows 系统内置 DLL（无 `vcruntime*`、`libgcc_s*`、`libwinpthread*`）。
 
-## 4. GitHub Actions CI（`.github/workflows/build.yml`）
+## 4. Windows 安装包与 GitHub Actions CI（`installer/` & `.github/workflows/build.yml`）
 
-- 推送到 `main` 时自动在 `windows-latest` + MSYS2 `MINGW64` 环境执行 `mingw32-make -j2`（上传 `build/AntGet.exe` 产物）与 `mingw32-make test`（运行全部核心单测）。因此 `Makefile` 的 `CORE_SRCS` / `UI_SRCS` / `$(RES_OBJ)` 依赖必须时刻与 `build.bat` 保持一致。
+- **安装包管线（`installer/`）**：
+  - `installer/AntGet.iss`：Inno Setup 6 安装脚本，同时安装 `AntGet.exe` 与 `antget-cli.exe`，支持中英文双语（叠加 `compiler:Default.isl,ChineseSimplified.isl`）、默认当前用户免 UAC + 可选为所有用户安装（`PrivilegesRequired=lowest` + `PrivilegesRequiredOverridesAllowed=dialog`）、单实例互斥检测 (`AppMutex`)、桌面/开始菜单快捷方式、可选开机自启动（`--minimized`）、可选添加 PATH 环境变量（`addtopath`，默认勾选，卸载精准清理）、`ed2k://` 协议关联以及卸载时询问是否删除 `%LOCALAPPDATA%\AntGet`。
+  - `installer/ChineseSimplified.isl`：UTF-8 with BOM 简体中文覆盖语言包（`Microsoft YaHei UI`）。
+  - `installer/package.py`：从 `res/app_brand.h` 解析单一品牌与版本源，同时校验 `AntGet.exe` 与 `antget-cli.exe` PE 导入表零第三方 DLL，生成 `dist/AntGet-<ver>-win64-setup.exe`、`dist/AntGet-<ver>-win64-portable.zip`（内含 GUI + CLI）、独立 `dist/antget-cli.exe` 与 `dist/SHA256SUMS.txt`。
+- **GitHub Actions CI（`.github/workflows/build.yml`）**：
+  - 推送到 `main`、提 PR 或手动触发时，在 `windows-latest` 上通过 MSYS2 `MINGW64` 编译 `build/AntGet.exe`，运行全部核心单测与 HTTP/eD2k Python 端到端自测，使用 Inno Setup 6 打包并执行静默安装 → 注册表核验 → 静默卸载冒烟测试，最后上传 `dist/*` 为 Workflow Artifact。
+  - 推送 `v*` 标签（如 `v1.3.0`）时，自动创建 GitHub Release 并附带安装包、绿色版 `.zip` 与 `SHA256SUMS.txt`。
+  - 因此 `Makefile` 的 `CORE_SRCS` / `UI_SRCS` / `$(RES_OBJ)` 依赖必须时刻与 `build.bat` 保持一致。

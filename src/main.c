@@ -1,6 +1,7 @@
 #include "common.h"
 #include "app.h"
 #include "resource.h"
+#include "core/updater.h"
 #include "ui/main_window.h"
 #include "ui/splash_wnd.h"
 #include "ui/sidebar_ctrl.h"
@@ -14,42 +15,60 @@
 #include "util/url_parser.h"
 #include <ole2.h>
 
-static void parse_gui_cmdline(bool *out_tray_mode, wchar_t *out_url, size_t url_cap) {
-    if (out_tray_mode) *out_tray_mode = false;
-    if (out_url && url_cap > 0) out_url[0] = L'\0';
-
+int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR lpCmdLine, int nCmdShow) {
+    bool launched_after_update = false;
+    AntCmdLineOptions cmd;
+    memset(&cmd, 0, sizeof(cmd));
     int argc = 0;
     LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    if (!argv) return;
-
-    for (int i = 1; i < argc; i++) {
-        if (_wcsicmp(argv[i], L"--tray") == 0 || _wcsicmp(argv[i], L"--minimized") == 0 ||
-            _wcsicmp(argv[i], L"--background") == 0) {
-            if (out_tray_mode) *out_tray_mode = true;
-        } else if (out_url && !out_url[0] && ant_is_supported_url(argv[i])) {
-            ant_wstrcpy(out_url, url_cap, argv[i]);
+    if (argv) {
+        if (argc >= 4 && wcscmp(argv[1], L"--apply-update") == 0) {
+            DWORD old_pid = (DWORD)_wtol(argv[2]);
+            const wchar_t *staged_cli = (argc >= 5) ? argv[4] : NULL;
+            const wchar_t *target_cli = (argc >= 6) ? argv[5] : NULL;
+            bool relaunch_gui = (argc >= 7) ? (_wtol(argv[6]) != 0) : true;
+            int rc = ant_updater_run_apply_mode_ex(old_pid, argv[3], staged_cli, target_cli, relaunch_gui);
+            LocalFree(argv);
+            return rc;
         }
+        if (argc >= 4 && wcscmp(argv[1], L"--cleanup-update") == 0) {
+            DWORD helper_pid = (DWORD)_wtol(argv[2]);
+            ant_updater_run_cleanup_paths(helper_pid, argc - 3, (const wchar_t *const *)(argv + 3));
+            launched_after_update = true;
+        } else {
+            ant_parse_cmdline_args(argc, (const wchar_t *const *)argv, &cmd);
+        }
+        LocalFree(argv);
     }
 
-    LocalFree(argv);
-}
-
-int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR lpCmdLine, int nCmdShow) {
-    bool tray_mode = false;
-    wchar_t initial_url[ANT_MAX_URL] = {0};
-    parse_gui_cmdline(&tray_mode, initial_url, ANT_MAX_URL);
-
     HANDLE hMutex = CreateMutexW(NULL, TRUE, ANT_BRAND_MUTEX);
+    if (launched_after_update && hMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
+        for (int attempt = 0; attempt < 20; attempt++) {
+            CloseHandle(hMutex);
+            Sleep(100);
+            hMutex = CreateMutexW(NULL, TRUE, ANT_BRAND_MUTEX);
+            if (!hMutex || GetLastError() != ERROR_ALREADY_EXISTS) {
+                break;
+            }
+        }
+    }
     if (hMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
         HWND hExisting = FindWindowW(ANT_MAIN_WND_CLASS, NULL);
         if (hExisting) {
-            if (initial_url[0]) {
+            if (cmd.has_url) {
+                DWORD pid = 0;
+                GetWindowThreadProcessId(hExisting, &pid);
+                if (pid != 0) AllowSetForegroundWindow(pid);
                 COPYDATASTRUCT cds;
                 cds.dwData = ANT_COPYDATA_OPEN_URL;
-                cds.cbData = (DWORD)((wcslen(initial_url) + 1) * sizeof(wchar_t));
-                cds.lpData = initial_url;
-                SendMessageTimeoutW(hExisting, WM_COPYDATA, 0, (LPARAM)&cds, SMTO_ABORTIFHUNG, 3000, NULL);
-            } else if (!tray_mode) {
+                cds.cbData = (DWORD)((wcslen(cmd.url) + 1) * sizeof(wchar_t));
+                cds.lpData = (PVOID)cmd.url;
+                DWORD_PTR res = 0;
+                if (!SendMessageTimeoutW(hExisting, WM_COPYDATA, 0, (LPARAM)&cds,
+                                         SMTO_ABORTIFHUNG, 5000, &res)) {
+                    PostMessageW(hExisting, WM_APP_SHOW_MAIN, 0, 0);
+                }
+            } else if (!cmd.start_minimized) {
                 PostMessageW(hExisting, WM_APP_SHOW_MAIN, 0, 0);
             }
         }
@@ -67,8 +86,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR lpCmdLin
 
     ant_app_init(hInstance);
 
+    bool silent_start = cmd.start_minimized && !cmd.has_url;
     HWND hwndSplash = NULL;
-    if (!tray_mode && g_app.show_splash) {
+    if (g_app.show_splash && !silent_start) {
         hwndSplash = ant_splash_create(hInstance);
     }
 
@@ -105,7 +125,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR lpCmdLin
         ant_splash_close(hwndSplash);
     }
 
-    if (!tray_mode) {
+    if (!silent_start) {
         ShowWindow(hwndMain, nCmdShow);
         UpdateWindow(hwndMain);
         if (g_app.basket_visible && g_app.hwndBasket) {
@@ -113,11 +133,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR lpCmdLin
         }
     }
 
-    if (initial_url[0]) {
-        wchar_t *copy = (wchar_t *)malloc((wcslen(initial_url) + 1) * sizeof(wchar_t));
+    if (cmd.has_url) {
+        size_t len = wcslen(cmd.url) + 1;
+        wchar_t *copy = (wchar_t *)malloc(len * sizeof(wchar_t));
         if (copy) {
-            wcscpy(copy, initial_url);
-            PostMessageW(hwndMain, WM_APP_BASKET_DROP, 0, (LPARAM)copy);
+            memcpy(copy, cmd.url, len * sizeof(wchar_t));
+            PostMessageW(hwndMain, WM_APP_OPEN_URL, 0, (LPARAM)copy);
         }
     }
 

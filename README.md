@@ -103,5 +103,32 @@ cmake --build build --config Release
 build\test_core.exe
 python tests\range_test_server.py --self-test build\test_core.exe
 python tests\ed2k_test_server.py --self-test build\test_core.exe
+python tests\update_test_server.py --self-test build\test_core.exe
 python tests\cli_mcp_test.py --self-test build\antget-cli.exe
 ```
+
+## CLI、自动更新与 Windows 安装包集成
+
+- **自动更新联动**：
+  - GUI 在线更新（`帮助 -> 检查更新`）会自动下载并 SHA-256 校验 `AntGet.exe` 与同版本的 `antget-cli.exe`，重启替换时同步更新两个可执行文件。
+  - CLI 支持 `antget-cli update [--check] [--apply] [--api-url <url>]`：检测或应用更新；若安装目录下同时存在 `AntGet.exe` 且正在运行，会通知其优雅退出并在双二进制替换完成后按原状态重启。
+  - 统一 RPC (`update.check`) 与第 10 个 MCP 工具 (`antget_check_update`) 支持通过 AI Agent 查询最新版本及下载校验信息。
+- **Windows 安装包与便携版**：
+  - `installer\AntGet.iss` 与 `installer\package.py` 会同时打包 `AntGet.exe` 与 `antget-cli.exe`（安装包 + 便携版 ZIP + `SHA256SUMS.txt`）。
+  - 安装向导默认勾选“将安装目录添加到 PATH 环境变量”（`addtopath`），安装后可直接在任意终端运行 `antget-cli`，卸载时精准清理 PATH 项。
+
+## Windows 安装包构建与发版
+
+本地构建安装包（需已安装 [Inno Setup 6](https://jrsoftware.org/isinfo.php)，或通过 `winget install JRSoftware.InnoSetup` 安装）：
+
+```bash
+cmd /c build.bat
+python installer\package.py --check-imports
+```
+
+产物输出到 `dist\` 目录：
+- `AntGet-<ver>-win64-setup.exe`：中英文双语 Windows x64 安装向导（支持当前用户免 UAC / 所有用户双模式、快捷方式、可选开机自启、`ed2k://` 协议关联、卸载可选保留数据）。
+- `AntGet-<ver>-win64-portable.zip`：免安装绿色便携版。
+- `SHA256SUMS.txt`：产物 SHA-256 校验清单。
+
+推送 `v*` 标签（例如 `git tag v1.3.0 && git push origin v1.3.0`）后，GitHub Actions 会自动编译、运行测试与安装包冒烟测试并发布 GitHub Release。

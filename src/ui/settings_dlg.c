@@ -18,10 +18,12 @@ typedef struct {
     HWND hwndBasketShow;
     HWND hwndBasketTop;
     HWND hwndShowSplash;
+    HWND hwndAutoUpdate;
     bool clip_enable;
     bool show_splash;
     bool basket_show;
     bool basket_top;
+    bool auto_update;
     bool saved;
     bool done;
 } SettingsDlgState;
@@ -81,6 +83,7 @@ static LRESULT CALLBACK settings_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam,
             st->show_splash = g_app.show_splash;
             st->basket_show = g_app.basket_visible;
             st->basket_top  = g_app.basket_topmost;
+            st->auto_update = g_app.auto_check_update;
 
             st->hwndClipEnable = CreateWindowExW(0, L"BUTTON",
                                                  ant_tr(STR_SET_CHK_CLIP_ENABLE),
@@ -194,6 +197,13 @@ static LRESULT CALLBACK settings_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam,
                                                 pad_x + 236, y, 250, 24,
                                                 hwnd, (HMENU)IDC_SET_BASKET_TOP, hi, NULL);
             SendMessageW(st->hwndBasketTop, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
+            y += 28;
+
+            st->hwndAutoUpdate = CreateWindowExW(0, L"BUTTON", ant_tr(STR_SET_CHK_AUTO_UPDATE),
+                                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+                                                 pad_x + 4, y, 460, 24,
+                                                 hwnd, (HMENU)IDC_SET_AUTO_UPDATE, hi, NULL);
+            SendMessageW(st->hwndAutoUpdate, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
             y += 38;
 
             /* Bottom OK / Cancel buttons */
@@ -249,12 +259,14 @@ static LRESULT CALLBACK settings_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam,
         case WM_DRAWITEM: {
             DRAWITEMSTRUCT *dis = (DRAWITEMSTRUCT *)lParam;
             if (st && (dis->CtlID == IDC_SET_CLIP_ENABLE || dis->CtlID == IDC_SET_SHOW_SPLASH ||
-                       dis->CtlID == IDC_SET_BASKET_SHOW || dis->CtlID == IDC_SET_BASKET_TOP)) {
+                       dis->CtlID == IDC_SET_BASKET_SHOW || dis->CtlID == IDC_SET_BASKET_TOP ||
+                       dis->CtlID == IDC_SET_AUTO_UPDATE)) {
                 bool checked = false;
                 if (dis->CtlID == IDC_SET_CLIP_ENABLE) checked = st->clip_enable;
                 else if (dis->CtlID == IDC_SET_SHOW_SPLASH) checked = st->show_splash;
                 else if (dis->CtlID == IDC_SET_BASKET_SHOW) checked = st->basket_show;
                 else if (dis->CtlID == IDC_SET_BASKET_TOP) checked = st->basket_top;
+                else if (dis->CtlID == IDC_SET_AUTO_UPDATE) checked = st->auto_update;
 
                 wchar_t txt[128] = {0};
                 GetWindowTextW(dis->hwndItem, txt, 128);
@@ -300,6 +312,9 @@ static LRESULT CALLBACK settings_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam,
             } else if (id == IDC_SET_BASKET_TOP) {
                 st->basket_top = !st->basket_top;
                 InvalidateRect(st->hwndBasketTop, NULL, FALSE);
+            } else if (id == IDC_SET_AUTO_UPDATE) {
+                st->auto_update = !st->auto_update;
+                InvalidateRect(st->hwndAutoUpdate, NULL, FALSE);
             } else if (id == IDC_SET_CLIP_RESET) {
                 SetWindowTextW(st->hwndClipExts, ANT_DEFAULT_MONITOR_EXTS);
             } else if (id == IDC_SET_BROWSE_DIR) {
@@ -335,6 +350,7 @@ static LRESULT CALLBACK settings_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam,
                 g_app.show_splash = st->show_splash;
                 g_app.basket_visible = st->basket_show;
                 g_app.basket_topmost = st->basket_top;
+                g_app.auto_check_update = st->auto_update;
 
                 ant_app_save_settings();
                 st->saved = true;
@@ -377,7 +393,7 @@ bool ant_show_settings_dialog(HWND hwndParent) {
     SettingsDlgState st;
     memset(&st, 0, sizeof(st));
 
-    int dlg_w = 560, dlg_h = 478;
+    int dlg_w = 560, dlg_h = 508;
     int x = CW_USEDEFAULT, y = CW_USEDEFAULT;
     if (hwndParent && IsWindow(hwndParent) && IsWindowVisible(hwndParent)) {
         RECT pr;

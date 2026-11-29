@@ -12,12 +12,13 @@
 :: 1. 编译主程序、CLI/MCP 与单元测试（需 MinGW-w64 GCC，自动探测 C:\msys64\mingw64\bin）
 cmd /c build.bat
 
-:: 2. 运行全部核心单元测试（CRC32、URL/剪贴板、MD4、eD2k、协议路由、分片窃取、.antmeta、i18n、JSON、RPC、Named Pipe IPC）
+:: 2. 运行全部核心单元测试（CRC32、URL/剪贴板、MD4、eD2k、协议路由、分片窃取、.antmeta、i18n、JSON、RPC、Named Pipe IPC、Updater/SHA256）
 build\test_core.exe
 
-:: 3. 运行本地 HTTP、eD2k 与 CLI/MCP 端到端自测（均离线运行，SHA-256 / MD4 校验）
+:: 3. 运行本地 HTTP、eD2k、自动更新与 CLI/MCP 端到端自测（均离线运行，SHA-256 / MD4 校验）
 python tests\range_test_server.py --self-test build\test_core.exe
 python tests\ed2k_test_server.py --self-test build\test_core.exe
+python tests\update_test_server.py --self-test build\test_core.exe
 python tests\cli_mcp_test.py --self-test build\antget-cli.exe
 ```
 
@@ -34,7 +35,8 @@ python tests\cli_mcp_test.py --self-test build\antget-cli.exe
 | `src/ui/` | 主窗口 (`main_window`)、启动画面 (`splash_wnd`)、关于窗口 (`about_dlg`)、偏好设置 (`settings_dlg`)、新建任务 (`new_task_dlg`)、GDI+ 封装 (`gfx`)、双主题 (`theme`) 及各自定义控件 |
 | `res/` | 单源品牌头 (`app_brand.h`)、图标/高清 Logo (`ant.ico`, `logo.png`, `logo_master.png`)、Logo 方案归档库 (`logos/`)、资源脚本 (`app.rc`, `resource.h`)、DPI 清单 (`app.manifest`) |
 | `tools/` | 图标构建脚本 `make_ico.py`（现行）与早期原型 `gen_icon.c`（已废弃） |
-| `tests/` | 核心单元测试 (`test_core.c`)、本地 HTTP Range 自测 (`range_test_server.py`)、Mock eD2k Server/Peer 自测 (`ed2k_test_server.py`) 与 CLI/MCP 端到端自测 (`cli_mcp_test.py`) |
+| `installer/` | Windows 安装包 (`AntGet.iss` Inno Setup 6 脚本，集成 `AntGet.exe` 与 `antget-cli.exe` 及可选 PATH 注入) 与发布打包脚本 (`package.py`) |
+| `tests/` | 核心单元测试 (`test_core.c`)、本地 HTTP Range 自测 (`range_test_server.py`)、Mock eD2k Server/Peer 自测 (`ed2k_test_server.py`)、Mock Release 自动更新自测 (`update_test_server.py`) 与 CLI/MCP 端到端自测 (`cli_mcp_test.py`) |
 | `.github/workflows/` | GitHub Actions CI（`build.yml`：MSYS2 MinGW-w64 构建 `AntGet.exe` 并跑单测） |
 
 ## 全局硬性约束（Always Follow）
@@ -65,5 +67,6 @@ python tests\cli_mcp_test.py --self-test build\antget-cli.exe
 - [ ] `build\test_core.exe` 全部断言通过（新增纯逻辑须同步补充测试）。
 - [ ] 涉及引擎/存储/HTTP 改动时，`python tests\range_test_server.py --self-test build\test_core.exe` 通过。
 - [ ] 涉及协议注册表/eD2k 改动时，`python tests\ed2k_test_server.py --self-test build\test_core.exe` 通过。
+- [ ] 涉及自动更新/校验改动时，`python tests\update_test_server.py --self-test build\test_core.exe` 通过。
 - [ ] 涉及 CLI / MCP / IPC / RPC 改动时，`python tests\cli_mcp_test.py --self-test build\antget-cli.exe` 通过。
 - [ ] 涉及 UI/主题/图标改动时，分别在**深色与浅色主题**下核验视觉效果及可读性；新增链接库时核验 PE 导入表无第三方 DLL。

@@ -250,6 +250,12 @@ static const char *const g_tools_list_json =
   "{\"name\":\"antget_get_stats\","
    "\"description\":\"Get global AntGet statistics, active download speed, task counts by status, default save directory, and registered protocol plugins.\","
    "\"inputSchema\":{\"type\":\"object\",\"properties\":{}},"
+   "\"annotations\":{\"readOnlyHint\":true}},"
+  "{\"name\":\"antget_check_update\","
+   "\"description\":\"Check GitHub Releases (or a custom release API endpoint) for a newer AntGet / antget-cli version and return download metadata.\","
+   "\"inputSchema\":{\"type\":\"object\",\"properties\":{"
+     "\"api_url\":{\"type\":\"string\",\"description\":\"Optional custom GitHub Releases JSON API URL.\"}"
+   "}},"
    "\"annotations\":{\"readOnlyHint\":true}}"
 "]}";
 
@@ -457,6 +463,7 @@ static char *handle_tool_call(McpCtx *ctx, const AntJsonVal *id_val, const AntJs
     else if (strcmp(name, "antget_remove_task") == 0)   rpc_method = "task.remove";
     else if (strcmp(name, "antget_get_task_logs") == 0) rpc_method = "task.logs";
     else if (strcmp(name, "antget_get_stats") == 0)     rpc_method = "stats.get";
+    else if (strcmp(name, "antget_check_update") == 0)  rpc_method = "update.check";
 
     if (!rpc_method) {
         char msg[128];

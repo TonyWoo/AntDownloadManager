@@ -1,5 +1,7 @@
 #include "cli/cli_cmd.h"
 #include "util/url_parser.h"
+#include "core/updater.h"
+#include "resource.h"
 #include <io.h>
 
 static void print_utf8_bytes(FILE *fp, const char *s) {
@@ -269,6 +271,7 @@ void ant_cli_print_help(void) {
         "  probe <url>            Inspect URL metadata (protocol, size, filename, range, hash)\n"
         "  stats                  Show global download stats and supported protocols\n"
         "  config [get|set k v]   Read or update settings.ini values\n"
+        "  update [opts]          Check for updates (--check) or apply (--apply) [--api-url u]\n"
         "  daemon                 Run headless background download engine + IPC server\n"
         "  mcp                    Start MCP (Model Context Protocol) server over stdio\n"
         "                         [--mode auto|ipc|standalone]\n",
@@ -1208,6 +1211,301 @@ static int cmd_daemon(int argc, wchar_t **argv, const AntCliGlobalOpts *gopts) {
     return ANT_EXIT_OK;
 }
 
+typedef struct {
+    bool is_tty;
+    bool quiet;
+    bool json_output;
+    AntUpdatePhase last_phase;
+    DWORD last_tick;
+} UpdateCliProgCtx;
+
+static void on_cli_update_progress(const AntUpdateProgress *p, void *user) {
+    UpdateCliProgCtx *ctx = (UpdateCliProgCtx *)user;
+    if (!ctx || !p || ctx->quiet || ctx->json_output) return;
+    DWORD now = GetTickCount();
+    if (p->phase == ctx->last_phase && (now - ctx->last_tick) < 250 && p->downloaded < p->total) {
+        return;
+    }
+    ctx->last_phase = p->phase;
+    ctx->last_tick = now;
+
+    char dl_s[32], tot_s[32], spd_s[32];
+    format_bytes_a(p->downloaded, dl_s, sizeof(dl_s));
+    format_bytes_a(p->total, tot_s, sizeof(tot_s));
+    format_speed_a(p->speed_bps, spd_s, sizeof(spd_s));
+    const char *phase_str = (p->phase == ANT_UPD_PHASE_VERIFYING) ? "Verifying" : "Downloading";
+
+    if (ctx->is_tty) {
+        if (p->total > 0) {
+            double pct = (double)p->downloaded * 100.0 / (double)p->total;
+            if (pct > 100.0) pct = 100.0;
+            fprintf(stderr, "\r%s... %s / %s (%.1f%%) @ %s   ", phase_str, dl_s, tot_s, pct, spd_s);
+        } else {
+            fprintf(stderr, "\r%s... %s @ %s   ", phase_str, dl_s, spd_s);
+        }
+        fflush(stderr);
+    }
+}
+
+static bool get_exe_and_sibling_gui(wchar_t *cli_exe, size_t cli_cap,
+                                    wchar_t *gui_exe, size_t gui_cap) {
+    if (!cli_exe || cli_cap == 0 || !gui_exe || gui_cap == 0) return false;
+    DWORD n = GetModuleFileNameW(NULL, cli_exe, (DWORD)cli_cap);
+    if (n == 0 || n >= cli_cap) return false;
+
+    ant_wstrcpy(gui_exe, gui_cap, cli_exe);
+    wchar_t *slash = wcsrchr(gui_exe, L'\\');
+    if (!slash) return false;
+    *(slash + 1) = L'\0';
+    size_t dir_len = wcslen(gui_exe);
+    if (dir_len + wcslen(ANT_BRAND_EXE_W) + 1 > gui_cap) return false;
+    wcscat(gui_exe, ANT_BRAND_EXE_W);
+    return GetFileAttributesW(gui_exe) != INVALID_FILE_ATTRIBUTES;
+}
+
+static bool close_running_gui_if_present(void) {
+    HWND gui_wnd = FindWindowW(ANT_BRAND_MAIN_CLASS, NULL);
+    HANDLE mtx = OpenMutexW(SYNCHRONIZE, FALSE, ANT_BRAND_MUTEX);
+    bool running = (gui_wnd != NULL) || (mtx != NULL);
+    if (mtx) CloseHandle(mtx);
+    if (!running) return false;
+
+    if (gui_wnd) {
+        PostMessageW(gui_wnd, WM_COMMAND, (WPARAM)IDM_FILE_EXIT, 0);
+    }
+    for (int i = 0; i < 60; i++) {
+        HWND w = FindWindowW(ANT_BRAND_MAIN_CLASS, NULL);
+        HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, ANT_BRAND_MUTEX);
+        bool still = (w != NULL) || (m != NULL);
+        if (m) CloseHandle(m);
+        if (!still) break;
+        Sleep(100);
+    }
+    return true;
+}
+
+static int cmd_update(int argc, wchar_t **argv, const AntCliGlobalOpts *gopts) {
+    bool do_apply = false;
+    bool quiet = false;
+    wchar_t api_url[1024] = {0};
+
+    for (int i = 1; i < argc; i++) {
+        if (wcscmp(argv[i], L"--check") == 0) {
+            do_apply = false;
+        } else if (wcscmp(argv[i], L"--apply") == 0) {
+            do_apply = true;
+        } else if (wcscmp(argv[i], L"--quiet") == 0 || wcscmp(argv[i], L"-q") == 0) {
+            quiet = true;
+        } else if (wcscmp(argv[i], L"--api-url") == 0 && i + 1 < argc) {
+            ant_wstrcpy(api_url, sizeof(api_url) / sizeof(api_url[0]), argv[++i]);
+        } else if (wcscmp(argv[i], L"-h") == 0 || wcscmp(argv[i], L"--help") == 0) {
+            fprintf(stderr,
+                    "Usage: %ls update [--check] [--apply] [--api-url <url>] [--quiet]\n"
+                    "Checks GitHub Releases for a newer %s / %ls version and optionally applies it.\n",
+                    ANT_BRAND_CLI_NAME_W, ANT_BRAND_EN_A, ANT_BRAND_CLI_EXE_W);
+            return ANT_EXIT_OK;
+        } else {
+            print_cli_error(gopts->json_output, ANT_EXIT_INVALID_ARGS, "invalid_args",
+                            "Unknown option for 'update'. Use 'antget-cli update --help'.");
+            return ANT_EXIT_INVALID_ARGS;
+        }
+    }
+
+    wchar_t cli_exe[MAX_PATH] = {0};
+    wchar_t gui_exe[MAX_PATH] = {0};
+    bool sibling_gui = get_exe_and_sibling_gui(cli_exe, MAX_PATH, gui_exe, MAX_PATH);
+
+    AntUpdateCheckResult check;
+    memset(&check, 0, sizeof(check));
+    if (!ant_updater_check_sync(api_url[0] ? api_url : NULL, ANT_BRAND_VERSION, &check) ||
+        check.error != ANT_UPD_OK) {
+        wchar_t err_w[256];
+        char err_a[512];
+        ant_updater_format_error(check.error, check.http_status, check.win_error, err_w, 256);
+        ant_wide_to_utf8(err_w, err_a, sizeof(err_a));
+        print_cli_error(gopts->json_output, ANT_EXIT_ERROR, "update_error", err_a);
+        return ANT_EXIT_ERROR;
+    }
+
+    char cur_ver[64], tag_a[64], html_a[512], asset_name_a[256], cli_name_a[256];
+    ant_wide_to_utf8(ANT_BRAND_VERSION, cur_ver, sizeof(cur_ver));
+    ant_wide_to_utf8(check.info.tag_name, tag_a, sizeof(tag_a));
+    ant_wide_to_utf8(check.info.html_url, html_a, sizeof(html_a));
+    ant_wide_to_utf8(check.info.asset_name, asset_name_a, sizeof(asset_name_a));
+    ant_wide_to_utf8(check.info.cli_asset_name, cli_name_a, sizeof(cli_name_a));
+
+    if (!do_apply) {
+        if (gopts->json_output) {
+            AntJsonBuf jb;
+            ant_jb_init(&jb, 1024);
+            ant_jb_obj_begin(&jb);
+            ant_jb_kv_bool(&jb, "ok", true);
+            ant_jb_kv_bool(&jb, "has_update", check.has_update);
+            ant_jb_kv_wstr(&jb, "current_version", ANT_BRAND_VERSION);
+            ant_jb_kv_wstr(&jb, "tag_name", check.info.tag_name);
+            ant_jb_kv_wstr(&jb, "release_name", check.info.release_name);
+            ant_jb_kv_wstr(&jb, "html_url", check.info.html_url);
+            ant_jb_kv_wstr(&jb, "published_at", check.info.published_at);
+            ant_jb_kv_wstr(&jb, "release_notes", check.info.release_notes);
+            ant_jb_kv_wstr(&jb, "asset_name", check.info.asset_name);
+            ant_jb_kv_wstr(&jb, "asset_url", check.info.asset_url);
+            ant_jb_kv_u64(&jb, "asset_size", check.info.asset_size);
+            ant_jb_kv_str(&jb, "asset_sha256", check.info.asset_sha256);
+            ant_jb_kv_wstr(&jb, "cli_asset_name", check.info.cli_asset_name);
+            ant_jb_kv_wstr(&jb, "cli_asset_url", check.info.cli_asset_url);
+            ant_jb_kv_u64(&jb, "cli_asset_size", check.info.cli_asset_size);
+            ant_jb_kv_str(&jb, "cli_asset_sha256", check.info.cli_asset_sha256);
+            ant_jb_kv_bool(&jb, "sibling_gui_present", sibling_gui);
+            ant_jb_obj_end(&jb);
+            char *out = ant_jb_detach(&jb, NULL);
+            if (out) {
+                printf("%s\n", out);
+                free(out);
+            }
+        } else if (!quiet) {
+            printf("Current version : %s\n", cur_ver);
+            printf("Latest release  : %s\n", tag_a);
+            if (check.has_update) {
+                printf("Status          : Update available\n");
+                if (asset_name_a[0]) {
+                    char sz[32];
+                    format_bytes_a(check.info.asset_size, sz, sizeof(sz));
+                    printf("GUI Asset       : %s (%s)%s\n", asset_name_a, sz,
+                           check.info.asset_sha256[0] ? " [SHA-256]" : "");
+                }
+                if (cli_name_a[0]) {
+                    char sz[32];
+                    format_bytes_a(check.info.cli_asset_size, sz, sizeof(sz));
+                    printf("CLI Asset       : %s (%s)%s\n", cli_name_a, sz,
+                           check.info.cli_asset_sha256[0] ? " [SHA-256]" : "");
+                }
+                if (html_a[0]) printf("Release URL     : %s\n", html_a);
+                printf("Run 'antget-cli update --apply' to download and install.\n");
+            } else {
+                printf("Status          : Already up to date\n");
+            }
+        }
+        return ANT_EXIT_OK;
+    }
+
+    if (!check.has_update) {
+        if (gopts->json_output) {
+            AntJsonBuf jb;
+            ant_jb_init(&jb, 256);
+            ant_jb_obj_begin(&jb);
+            ant_jb_kv_bool(&jb, "ok", true);
+            ant_jb_kv_bool(&jb, "has_update", false);
+            ant_jb_kv_bool(&jb, "applied", false);
+            ant_jb_kv_wstr(&jb, "current_version", ANT_BRAND_VERSION);
+            ant_jb_kv_wstr(&jb, "tag_name", check.info.tag_name);
+            ant_jb_obj_end(&jb);
+            char *out = ant_jb_detach(&jb, NULL);
+            if (out) {
+                printf("%s\n", out);
+                free(out);
+            }
+        } else if (!quiet) {
+            printf("%s is already up to date (v%s).\n", ANT_BRAND_EN_A, cur_ver);
+        }
+        return ANT_EXIT_OK;
+    }
+
+    bool has_gui_asset = (check.info.asset_url[0] != L'\0');
+    bool has_cli_asset = (check.info.cli_asset_url[0] != L'\0');
+    if (!(sibling_gui && has_gui_asset) && !has_cli_asset) {
+        print_cli_error(gopts->json_output, ANT_EXIT_ERROR, "no_compatible_asset",
+                        "Release does not include a matching executable asset to apply.");
+        return ANT_EXIT_ERROR;
+    }
+
+    UpdateCliProgCtx pctx;
+    memset(&pctx, 0, sizeof(pctx));
+    pctx.is_tty = (_isatty(_fileno(stderr)) != 0);
+    pctx.quiet = quiet;
+    pctx.json_output = gopts->json_output;
+
+    AntUpdateDownloadCtrl ctrl;
+    ant_updater_ctrl_init(&ctrl);
+    AntUpdateDownloadResult dl_res;
+    memset(&dl_res, 0, sizeof(dl_res));
+
+    bool apply_gui = (sibling_gui && has_gui_asset);
+    wchar_t staged_gui[MAX_PATH] = {0};
+    wchar_t staged_cli[MAX_PATH] = {0};
+    bool dl_ok = false;
+
+    if (apply_gui) {
+        ant_updater_get_stage_path(staged_gui, MAX_PATH);
+        dl_ok = ant_updater_download_sync(&check.info, staged_gui, &ctrl,
+                                          on_cli_update_progress, &pctx, &dl_res);
+    } else {
+        ant_updater_get_cli_stage_path(staged_cli, MAX_PATH);
+        dl_ok = ant_updater_download_cli_only_sync(&check.info, staged_cli, &ctrl,
+                                                   on_cli_update_progress, &pctx, &dl_res);
+    }
+    ant_updater_ctrl_destroy(&ctrl);
+    if (pctx.is_tty && !quiet && !gopts->json_output) {
+        fprintf(stderr, "\n");
+    }
+
+    if (!dl_ok || dl_res.error != ANT_UPD_OK) {
+        wchar_t err_w[256];
+        char err_a[512];
+        ant_updater_format_error(dl_res.error, dl_res.http_status, dl_res.win_error, err_w, 256);
+        ant_wide_to_utf8(err_w, err_a, sizeof(err_a));
+        print_cli_error(gopts->json_output, ANT_EXIT_ERROR, "download_error", err_a);
+        return ANT_EXIT_ERROR;
+    }
+
+    bool was_gui_running = false;
+    if (apply_gui) {
+        was_gui_running = close_running_gui_if_present();
+    }
+
+    const wchar_t *helper_exe = apply_gui ? dl_res.staged_path : dl_res.staged_cli_path;
+    const wchar_t *target_gui = apply_gui ? gui_exe : NULL;
+    const wchar_t *target_cli = (dl_res.staged_cli_path[0] && cli_exe[0]) ? cli_exe : NULL;
+    const wchar_t *staged_cli_arg = (target_cli && dl_res.staged_cli_path[0]) ? dl_res.staged_cli_path : NULL;
+
+    DWORD launch_err = 0;
+    if (!ant_updater_launch_apply_ex(helper_exe, target_gui, staged_cli_arg, target_cli,
+                                     was_gui_running, &launch_err)) {
+        char msg[256];
+        snprintf(msg, sizeof(msg), "Failed to launch update helper (Win32 error %lu).",
+                 (unsigned long)launch_err);
+        print_cli_error(gopts->json_output, ANT_EXIT_ERROR, "apply_launch_failed", msg);
+        return ANT_EXIT_ERROR;
+    }
+
+    if (gopts->json_output) {
+        AntJsonBuf jb;
+        ant_jb_init(&jb, 512);
+        ant_jb_obj_begin(&jb);
+        ant_jb_kv_bool(&jb, "ok", true);
+        ant_jb_kv_bool(&jb, "has_update", true);
+        ant_jb_kv_bool(&jb, "applied", true);
+        ant_jb_kv_wstr(&jb, "current_version", ANT_BRAND_VERSION);
+        ant_jb_kv_wstr(&jb, "tag_name", check.info.tag_name);
+        ant_jb_kv_bool(&jb, "gui_updated", apply_gui);
+        ant_jb_kv_bool(&jb, "cli_updated", staged_cli_arg != NULL);
+        ant_jb_kv_bool(&jb, "gui_relaunching", was_gui_running);
+        ant_jb_kv_bool(&jb, "checksum_verified", dl_res.checksum_verified);
+        ant_jb_kv_bool(&jb, "cli_checksum_verified", dl_res.cli_checksum_verified);
+        ant_jb_obj_end(&jb);
+        char *out = ant_jb_detach(&jb, NULL);
+        if (out) {
+            printf("%s\n", out);
+            free(out);
+        }
+    } else if (!quiet) {
+        printf("Update %s staged and installer helper launched; replacing %s...\n",
+               tag_a,
+               (apply_gui && staged_cli_arg) ? "AntGet.exe + antget-cli.exe" :
+               (apply_gui ? "AntGet.exe" : "antget-cli.exe"));
+    }
+    return ANT_EXIT_OK;
+}
+
 int ant_cli_dispatch_command(int argc, wchar_t **argv, const AntCliGlobalOpts *gopts) {
     if (argc <= 0 || !argv[0]) {
         ant_cli_print_help();
@@ -1253,6 +1551,9 @@ int ant_cli_dispatch_command(int argc, wchar_t **argv, const AntCliGlobalOpts *g
     }
     if (_wcsicmp(cmd, L"config") == 0) {
         return cmd_config(argc, argv, gopts);
+    }
+    if (_wcsicmp(cmd, L"update") == 0) {
+        return cmd_update(argc, argv, gopts);
     }
     if (_wcsicmp(cmd, L"daemon") == 0) {
         return cmd_daemon(argc, argv, gopts);

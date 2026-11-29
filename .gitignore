@@ -1,5 +1,6 @@
 # Build artifacts
 build/
+dist/
 out/
 CMakeFiles/
 CMakeCache.txt
@@ -26,3 +27,7 @@ cmake_install.cmake
 *.antmeta.tmp
 tasks.dat
 tasks.dat.tmp
+
+# Python cache
+__pycache__/
+*.pyc
