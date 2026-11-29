@@ -284,7 +284,11 @@ bool ant_tm_add_media_task(AntTaskManager *mgr,
                            const AntMediaTaskSpec *spec,
                            AntTaskSnapshot *out_snap) {
     if (!mgr || !mgr->initialized || !spec || !spec->url[0]) return false;
-    if (spec->force_protocol == ANT_PROTO_UNKNOWN && !ant_protocol_is_supported_uri(spec->url)) {
+    wchar_t eff_url[ANT_MAX_URL];
+    if (!ant_decode_download_url(spec->url, eff_url, ANT_MAX_URL)) {
+        ant_wstrcpy(eff_url, ANT_MAX_URL, spec->url);
+    }
+    if (spec->force_protocol == ANT_PROTO_UNKNOWN && !ant_protocol_is_supported_uri(eff_url)) {
         return false;
     }
 
@@ -308,7 +312,7 @@ bool ant_tm_add_media_task(AntTaskManager *mgr,
     if (eff_threads > ANT_MAX_THREADS) eff_threads = ANT_MAX_THREADS;
 
     uint32_t id = mgr->next_task_id++;
-    AntTask *t = ant_task_create(id, spec->url, eff_dir,
+    AntTask *t = ant_task_create(id, eff_url, eff_dir,
                                  spec->filename[0] ? spec->filename : NULL,
                                  eff_threads, spec->speed_limit_bps, mgr->notify_hwnd);
     if (!t) {
@@ -679,10 +683,14 @@ bool ant_tm_probe_url(const wchar_t *url, AntUrlProbeInfo *out) {
         ant_wstrcpy(out->error_msg, 256, L"Empty URL");
         return false;
     }
-    ant_wstrcpy(out->url, ANT_MAX_URL, url);
-    ant_wstrcpy(out->final_url, ANT_MAX_URL, url);
+    wchar_t eff_url[ANT_MAX_URL];
+    if (!ant_decode_download_url(url, eff_url, ANT_MAX_URL)) {
+        ant_wstrcpy(eff_url, ANT_MAX_URL, url);
+    }
+    ant_wstrcpy(out->url, ANT_MAX_URL, eff_url);
+    ant_wstrcpy(out->final_url, ANT_MAX_URL, eff_url);
 
-    const AntProtocolHandler *handler = ant_protocol_find_for_uri(url);
+    const AntProtocolHandler *handler = ant_protocol_find_for_uri(eff_url);
     if (!handler) {
         ant_wstrcpy(out->error_msg, 256, L"Unsupported URL protocol");
         return false;
@@ -690,7 +698,7 @@ bool ant_tm_probe_url(const wchar_t *url, AntUrlProbeInfo *out) {
 
     AntUriInfo uinfo;
     memset(&uinfo, 0, sizeof(uinfo));
-    ant_protocol_extract_uri_info(url, &uinfo);
+    ant_protocol_extract_uri_info(eff_url, &uinfo);
     out->protocol = handler->id;
     if (uinfo.filename[0]) {
         ant_wstrcpy(out->filename, MAX_PATH, uinfo.filename);
@@ -703,7 +711,7 @@ bool ant_tm_probe_url(const wchar_t *url, AntUrlProbeInfo *out) {
     if (handler->id == ANT_PROTO_HTTP) {
         ant_engine_init();
         wchar_t tmp_dir[MAX_PATH] = L".";
-        AntTask *tmp = ant_task_create(0, url, tmp_dir, NULL, 1, 0, NULL);
+        AntTask *tmp = ant_task_create(0, eff_url, tmp_dir, NULL, 1, 0, NULL);
         if (!tmp) {
             ant_wstrcpy(out->error_msg, 256, L"Out of memory");
             return false;

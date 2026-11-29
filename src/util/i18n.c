@@ -198,7 +198,7 @@ static const wchar_t *const g_strings_zh[STR_COUNT] = {
     [STR_NEW_CHK_AUTOSTART]         = L"创建后立即启动多线程下载",
     [STR_NEW_BTN_START]             = L"开始下载",
     [STR_NEW_BTN_CANCEL]            = L"取消",
-    [STR_NEW_ERR_INVALID_URL]       = L"请输入有效的 http://、https:// 或 ed2k:// 下载链接。",
+    [STR_NEW_ERR_INVALID_URL]       = L"请输入有效的 http://、https://、ed2k://、thunder://、.m3u8 或支持的视频网站链接。",
     [STR_NEW_ERR_INVALID_DIR]       = L"请选择有效的保存目录。",
 
     /* Settings Dialog */
@@ -384,6 +384,18 @@ static const wchar_t *const g_strings_zh[STR_COUNT] = {
     [STR_NEW_QUAL_BEST]             = L"最高画质 (自动)",
     [STR_NEW_QUAL_AUDIO_ONLY]       = L"仅音频",
     [STR_NEW_ERR_NO_ENTRY_SEL]      = L"请至少勾选一个要下载的视频条目。",
+    [STR_NEW_URL_PLACEHOLDER]       = L"粘贴 HTTP/HTTPS 直链、ed2k://、.m3u8 或 YouTube/B站/X/抖音 等视频链接",
+    [STR_NEW_FILENAME_PLACEHOLDER_MEDIA] = L"解析后自动填入原视频文件名，或手动输入...",
+    [STR_NEW_FILENAME_PLAYLIST_HINT] = L"批量模式：自动按各视频原标题命名",
+    [STR_NEW_BTN_USE_ORIG_NAME]     = L"使用原名",
+    [STR_NEW_SUPPORT_SUMMARY]       = L"支持: 直链(ZIP/EXE/ISO/MP4等) · ed2k · M3U8 · YouTube/B站等30+站",
+    [STR_NEW_SUPPORT_BTN_MORE]      = L"详情 ▾",
+    [STR_NEW_SUPPORT_BTN_LESS]      = L"收起 ▴",
+    [STR_NEW_SUPPORT_CARD_TITLE]    = L"支持下载的链接与文件类型",
+    [STR_NEW_SUPPORT_LINE_HTTP]     = L"• 直链文件 (HTTP/HTTPS/thunder://)：压缩包(ZIP/RAR/7Z/ISO)、程序(EXE/MSI/APK)、音视频(MP4/MKV/MP3/FLAC)、文档/图片(PDF/PNG 等)",
+    [STR_NEW_SUPPORT_LINE_VIDEO]    = L"• 在线视频/音频 (30+ 站)：YouTube(含列表/直播)、B站(含多P)、X、抖音、TikTok、Instagram、Vimeo、Twitch、小红书、SoundCloud 等",
+    [STR_NEW_SUPPORT_LINE_HLS]      = L"• 流媒体 (HLS / M3U8)：.m3u8 / .m3u 点播多线程下载（支持 AES-128 解密）与实时直播录制",
+    [STR_NEW_SUPPORT_LINE_ED2K]     = L"• 电驴 P2P (eD2k)：ed2k:// 文件链接（自动寻源、断点续传与 MD4 完整性校验）",
 
     /* Cookie Export & Setup Guide Wizard */
     [STR_MENU_COOKIE_GUIDE]         = L"Cookies 导出引导向导...",
@@ -638,7 +650,7 @@ static const wchar_t *const g_strings_en[STR_COUNT] = {
     [STR_NEW_CHK_AUTOSTART]         = L"Start multi-threaded download immediately",
     [STR_NEW_BTN_START]             = L"Start",
     [STR_NEW_BTN_CANCEL]            = L"Cancel",
-    [STR_NEW_ERR_INVALID_URL]       = L"Please enter a valid http://, https://, or ed2k:// download URL.",
+    [STR_NEW_ERR_INVALID_URL]       = L"Please enter a valid http://, https://, ed2k://, thunder://, .m3u8, or supported video site URL.",
     [STR_NEW_ERR_INVALID_DIR]       = L"Please select a valid save folder.",
 
     /* Settings Dialog */
@@ -824,6 +836,18 @@ static const wchar_t *const g_strings_en[STR_COUNT] = {
     [STR_NEW_QUAL_BEST]             = L"Best Quality (Auto)",
     [STR_NEW_QUAL_AUDIO_ONLY]       = L"Audio Only",
     [STR_NEW_ERR_NO_ENTRY_SEL]      = L"Please check at least one video item to download.",
+    [STR_NEW_URL_PLACEHOLDER]       = L"Paste HTTP/HTTPS direct file, ed2k://, .m3u8, or YouTube/Bilibili/X/TikTok URL",
+    [STR_NEW_FILENAME_PLACEHOLDER_MEDIA] = L"Auto-filled with video title after probe, or type custom name...",
+    [STR_NEW_FILENAME_PLAYLIST_HINT] = L"Batch mode: auto-named from each video title",
+    [STR_NEW_BTN_USE_ORIG_NAME]     = L"Original",
+    [STR_NEW_SUPPORT_SUMMARY]       = L"Supports: Direct (ZIP/EXE/MP4…) · ed2k · M3U8 · 30+ video sites",
+    [STR_NEW_SUPPORT_BTN_MORE]      = L"Details ▾",
+    [STR_NEW_SUPPORT_BTN_LESS]      = L"Hide ▴",
+    [STR_NEW_SUPPORT_CARD_TITLE]    = L"Supported Links & File Types",
+    [STR_NEW_SUPPORT_LINE_HTTP]     = L"• Direct Files (HTTP/HTTPS/thunder://): Archives (ZIP/RAR/7Z/ISO), Apps (EXE/MSI/APK), Media (MP4/MKV/MP3/FLAC), Docs/Images (PDF/PNG...)",
+    [STR_NEW_SUPPORT_LINE_VIDEO]    = L"• Video / Audio Sites (30+): YouTube (playlists/live), Bilibili (multi-part), X, Douyin, TikTok, Instagram, Vimeo, Twitch, SoundCloud...",
+    [STR_NEW_SUPPORT_LINE_HLS]      = L"• Streaming (HLS / M3U8): .m3u8 / .m3u multi-threaded VOD (with AES-128 decrypt) & live stream recording",
+    [STR_NEW_SUPPORT_LINE_ED2K]     = L"• eD2k P2P: ed2k:// file links with automatic source discovery, resume & MD4 verification",
 
     /* Cookie Export & Setup Guide Wizard */
     [STR_MENU_COOKIE_GUIDE]         = L"Cookie Export Wizard...",

@@ -13,6 +13,9 @@
 #define ANT_NEW_DLG_CLASS    L"AntNewTaskDialogClass"
 #define WM_APP_PROBE_DONE    (WM_APP + 60)
 #define TIMER_AUTO_PROBE     101
+#ifndef EM_SETCUEBANNER
+#define EM_SETCUEBANNER      0x1501
+#endif
 
 typedef enum {
     PANEL_NONE = 0,
@@ -26,13 +29,17 @@ typedef enum {
 typedef struct {
     AntNewTaskBatch *batch;
     wchar_t initial_url[ANT_MAX_URL];
+    wchar_t last_url[ANT_MAX_URL];
     wchar_t save_dir[MAX_PATH];
     int     default_threads;
 
     HWND hwndUrl;
     HWND hwndProbeBtn;
+    HWND hwndSupportHint;
+    HWND hwndSupportToggle;
     HWND hwndDir;
     HWND hwndFile;
+    HWND hwndOrigNameBtn;
     HWND hwndThreads;
     HWND hwndLimit;
     HWND hwndAuto;
@@ -54,7 +61,11 @@ typedef struct {
 
     bool auto_start;
     bool user_edited_filename;
+    bool updating_filename;
+    bool show_supported_details;
     bool done;
+    int  support_card_y;
+    int  media_divider_y;
 
     MediaPanelMode       panel_mode;
     AntMediaProbeResult  probe;
@@ -149,10 +160,122 @@ static void update_ok_button_label(NewDlgState *st) {
     InvalidateRect(st->hwndOk, NULL, FALSE);
 }
 
+static void set_filename_programmatic(NewDlgState *st, const wchar_t *name) {
+    if (!st || !st->hwndFile) return;
+    st->updating_filename = true;
+    SetWindowTextW(st->hwndFile, name ? name : L"");
+    st->updating_filename = false;
+}
+
+static bool is_selected_quality_audio_only(const NewDlgState *st) {
+    if (!st || !st->has_probe || !st->probe.ok || st->probe.quality_count <= 0) return false;
+    int qsel = (int)SendMessageW(st->hwndQuality, CB_GETCURSEL, 0, 0);
+    if (qsel < 0 || qsel >= st->probe.quality_count) qsel = 0;
+    return st->probe.qualities[qsel].audio_only;
+}
+
+static void build_probe_filename_for_selected_quality(const NewDlgState *st, wchar_t *out, size_t cap) {
+    if (!out || cap == 0) return;
+    out[0] = L'\0';
+    if (!st || !st->has_probe || !st->probe.ok) return;
+
+    if (st->probe.suggested_filename[0]) {
+        ant_wstrcpy(out, cap, st->probe.suggested_filename);
+    } else if (st->probe.title[0]) {
+        ant_media_build_suggested_filename(st->probe.title, NULL, L"mp4", out, cap);
+    }
+    if (!out[0]) return;
+
+    if (is_selected_quality_audio_only(st)) {
+        wchar_t *dot = wcsrchr(out, L'.');
+        if (dot && _wcsicmp(dot, L".mp4") == 0) {
+            ant_wstrcpy(dot, cap - (size_t)(dot - out), L".m4a");
+        }
+    }
+}
+
+static void sync_filename_ext_for_quality(NewDlgState *st) {
+    if (!st || !st->hwndFile || !st->has_probe || !st->probe.ok) return;
+    if (st->panel_mode == PANEL_PLAYLIST) return;
+
+    wchar_t cur[MAX_PATH] = {0};
+    GetWindowTextW(st->hwndFile, cur, MAX_PATH);
+    if (!cur[0]) {
+        if (!st->user_edited_filename) {
+            wchar_t sug[MAX_PATH] = {0};
+            build_probe_filename_for_selected_quality(st, sug, MAX_PATH);
+            if (sug[0]) set_filename_programmatic(st, sug);
+        }
+        return;
+    }
+
+    bool audio = is_selected_quality_audio_only(st);
+    wchar_t *dot = wcsrchr(cur, L'.');
+    if (dot && audio && _wcsicmp(dot, L".mp4") == 0) {
+        ant_wstrcpy(dot, (size_t)(MAX_PATH - (dot - cur)), L".m4a");
+        set_filename_programmatic(st, cur);
+    } else if (dot && !audio && _wcsicmp(dot, L".m4a") == 0) {
+        ant_wstrcpy(dot, (size_t)(MAX_PATH - (dot - cur)), L".mp4");
+        set_filename_programmatic(st, cur);
+    }
+}
+
+static void resolve_effective_url(const wchar_t *raw, wchar_t *out, size_t cap) {
+    if (!out || cap == 0) return;
+    if (!raw || !raw[0]) { out[0] = L'\0'; return; }
+    if (!ant_decode_download_url(raw, out, cap)) {
+        ant_wstrcpy(out, cap, raw);
+    }
+}
+
+static void update_filename_for_url(NewDlgState *st, const wchar_t *url) {
+    if (!st || !st->hwndFile) return;
+    if (!url || !url[0]) {
+        if (!st->user_edited_filename) set_filename_programmatic(st, L"");
+        SendMessageW(st->hwndFile, EM_SETCUEBANNER, TRUE, (LPARAM)L"");
+        return;
+    }
+
+    wchar_t eff[ANT_MAX_URL];
+    resolve_effective_url(url, eff, ANT_MAX_URL);
+
+    if (ant_media_is_site_url(eff) || ant_media_is_hls_url(eff)) {
+        if (!st->user_edited_filename) set_filename_programmatic(st, L"");
+        SendMessageW(st->hwndFile, EM_SETCUEBANNER, TRUE, (LPARAM)ant_tr(STR_NEW_FILENAME_PLACEHOLDER_MEDIA));
+    } else {
+        SendMessageW(st->hwndFile, EM_SETCUEBANNER, TRUE, (LPARAM)L"");
+        if (!st->user_edited_filename && ant_is_supported_url(eff)) {
+            wchar_t fname[MAX_PATH] = {0};
+            ant_extract_filename_from_url(eff, fname, MAX_PATH);
+            set_filename_programmatic(st, fname);
+        }
+    }
+}
+
 static void layout_media_panel(HWND hwnd, NewDlgState *st) {
-    int client_w = 556;
-    int client_h = 262;
-    int ok_y = 220;
+    int client_w = 576;
+    int edit_x = 114;
+    int edit_w = 442;
+
+    bool show_orig_btn = (st->has_probe && st->probe.ok &&
+                          st->probe.suggested_filename[0] &&
+                          st->panel_mode != PANEL_PLAYLIST);
+    ShowWindow(st->hwndOrigNameBtn, show_orig_btn ? SW_SHOW : SW_HIDE);
+    MoveWindow(st->hwndFile, edit_x, 100, show_orig_btn ? (edit_w - 84) : edit_w, 24, TRUE);
+    if (show_orig_btn) {
+        MoveWindow(st->hwndOrigNameBtn, edit_x + edit_w - 76, 100, 76, 24, TRUE);
+    }
+
+    SetWindowTextW(st->hwndSupportToggle,
+                   ant_tr(st->show_supported_details ? STR_NEW_SUPPORT_BTN_LESS : STR_NEW_SUPPORT_BTN_MORE));
+
+    int cur_y = 204;
+    st->support_card_y = -1;
+    st->media_divider_y = -1;
+    if (st->show_supported_details) {
+        st->support_card_y = cur_y;
+        cur_y += 164;
+    }
 
     bool show_status       = false;
     bool show_qual         = false;
@@ -162,13 +285,15 @@ static void layout_media_panel(HWND hwnd, NewDlgState *st) {
     bool show_live_max     = false;
     bool show_entries      = false;
 
+    int media_top = cur_y + 10;
+    if (st->panel_mode != PANEL_NONE) {
+        st->media_divider_y = cur_y;
+    }
+
     if (st->panel_mode == PANEL_PROBING) {
-        client_h = 296;
-        ok_y = 254;
         show_status = true;
+        cur_y = media_top + 32;
     } else if (st->panel_mode == PANEL_ERROR) {
-        client_h = 338;
-        ok_y = 296;
         show_status = true;
         if (st->has_probe) {
             AntMediaErrorCode ec = st->probe.err_code;
@@ -186,35 +311,36 @@ static void layout_media_panel(HWND hwnd, NewDlgState *st) {
                 SetWindowTextW(st->hwndInstallTools, ant_tr(STR_NEW_BTN_CONFIG_MEDIA));
             }
         }
+        cur_y = media_top + ((show_cookie_guide || show_install) ? 78 : 44);
     } else if (st->panel_mode == PANEL_SINGLE) {
-        client_h = 336;
-        ok_y = 294;
         show_status = true;
         show_qual = true;
         show_expand = (st->has_probe && st->probe.has_playlist_ref);
+        cur_y = media_top + 64;
     } else if (st->panel_mode == PANEL_LIVE) {
-        client_h = 342;
-        ok_y = 300;
         show_status = true;
         show_qual = (st->has_probe && st->probe.quality_count > 0);
         show_live_max = true;
+        cur_y = media_top + 64;
     } else if (st->panel_mode == PANEL_PLAYLIST) {
-        client_h = 496;
-        ok_y = 454;
         show_status = true;
         show_qual = true;
         show_entries = true;
+        cur_y = media_top + 232;
     }
+
+    int ok_y = cur_y + 6;
+    int client_h = ok_y + 30 + 14;
 
     DWORD st_style = (DWORD)GetWindowLongPtrW(st->hwndMediaStatus, GWL_STYLE);
     if (st->panel_mode == PANEL_ERROR) {
         st_style &= ~(DWORD)SS_ENDELLIPSIS;
         SetWindowLongPtrW(st->hwndMediaStatus, GWL_STYLE, (LONG_PTR)st_style);
-        MoveWindow(st->hwndMediaStatus, 20, 220, 516, 36, TRUE);
+        MoveWindow(st->hwndMediaStatus, 20, media_top, 536, 36, TRUE);
     } else {
         st_style |= SS_ENDELLIPSIS;
         SetWindowLongPtrW(st->hwndMediaStatus, GWL_STYLE, (LONG_PTR)st_style);
-        MoveWindow(st->hwndMediaStatus, 20, 220, 516, 20, TRUE);
+        MoveWindow(st->hwndMediaStatus, 20, media_top, 536, 20, TRUE);
     }
 
     ShowWindow(st->hwndMediaStatus,  show_status ? SW_SHOW : SW_HIDE);
@@ -232,38 +358,38 @@ static void layout_media_panel(HWND hwnd, NewDlgState *st) {
     /* Position quality combobox nicely depending on mode */
     if (st->panel_mode == PANEL_PLAYLIST) {
         SetWindowTextW(st->hwndQualLbl, ant_tr(STR_NEW_LBL_BATCH_QUALITY));
-        MoveWindow(st->hwndSelectAll,   20, 248, 66, 24, TRUE);
-        MoveWindow(st->hwndSelectNone,  92, 248, 66, 24, TRUE);
-        MoveWindow(st->hwndQualLbl,    256, 251, 80, 20, TRUE);
-        MoveWindow(st->hwndQuality,    340, 248, 196, 200, TRUE);
-        MoveWindow(st->hwndEntriesList, 20, 280, 516, 162, TRUE);
+        MoveWindow(st->hwndSelectAll,   20, media_top + 28, 66, 24, TRUE);
+        MoveWindow(st->hwndSelectNone,  92, media_top + 28, 66, 24, TRUE);
+        MoveWindow(st->hwndQualLbl,    276, media_top + 31, 80, 20, TRUE);
+        MoveWindow(st->hwndQuality,    360, media_top + 28, 196, 200, TRUE);
+        MoveWindow(st->hwndEntriesList, 20, media_top + 60, 536, 162, TRUE);
     } else if (st->panel_mode == PANEL_LIVE) {
         SetWindowTextW(st->hwndQualLbl, ant_tr(STR_NEW_LBL_QUALITY));
         if (show_qual) {
-            MoveWindow(st->hwndQualLbl,    10, 251, 96, 20, TRUE);
-            MoveWindow(st->hwndQuality,   114, 248, 174, 200, TRUE);
-            MoveWindow(st->hwndLiveMaxLbl, 294, 251, 174, 20, TRUE);
-            MoveWindow(st->hwndLiveMaxMin, 472, 248, 64, 24, TRUE);
+            MoveWindow(st->hwndQualLbl,    10, media_top + 31, 96, 20, TRUE);
+            MoveWindow(st->hwndQuality,   114, media_top + 28, 194, 200, TRUE);
+            MoveWindow(st->hwndLiveMaxLbl, 314, media_top + 31, 174, 20, TRUE);
+            MoveWindow(st->hwndLiveMaxMin, 492, media_top + 28, 64, 24, TRUE);
         } else {
-            MoveWindow(st->hwndLiveMaxLbl, 114, 251, 210, 20, TRUE);
-            MoveWindow(st->hwndLiveMaxMin, 328, 248, 80, 24, TRUE);
+            MoveWindow(st->hwndLiveMaxLbl, 114, media_top + 31, 210, 20, TRUE);
+            MoveWindow(st->hwndLiveMaxMin, 328, media_top + 28, 80, 24, TRUE);
         }
     } else {
         SetWindowTextW(st->hwndQualLbl, ant_tr(STR_NEW_LBL_QUALITY));
-        MoveWindow(st->hwndQualLbl, 10, 251, 96, 20, TRUE);
-        MoveWindow(st->hwndQuality, 114, 248, show_expand ? 276 : 422, 220, TRUE);
+        MoveWindow(st->hwndQualLbl, 10, media_top + 31, 96, 20, TRUE);
+        MoveWindow(st->hwndQuality, 114, media_top + 28, show_expand ? 296 : edit_w, 220, TRUE);
         if (show_expand) {
-            MoveWindow(st->hwndExpandList, 396, 248, 140, 24, TRUE);
+            MoveWindow(st->hwndExpandList, 416, media_top + 28, 140, 24, TRUE);
         }
     }
 
     if (show_cookie_guide) {
-        MoveWindow(st->hwndCookieGuide, 114, 260, 196, 26, TRUE);
+        MoveWindow(st->hwndCookieGuide, 114, media_top + 42, 196, 26, TRUE);
         if (show_install) {
-            MoveWindow(st->hwndInstallTools, 318, 260, 156, 26, TRUE);
+            MoveWindow(st->hwndInstallTools, 318, media_top + 42, 156, 26, TRUE);
         }
     } else if (show_install) {
-        MoveWindow(st->hwndInstallTools, 114, 260, 196, 26, TRUE);
+        MoveWindow(st->hwndInstallTools, 114, media_top + 42, 196, 26, TRUE);
     }
 
     int ok_w = (st->panel_mode == PANEL_LIVE || st->panel_mode == PANEL_PLAYLIST) ? 132 : 98;
@@ -317,7 +443,9 @@ static void cancel_active_probe(NewDlgState *st) {
 }
 
 static void start_async_probe(HWND hwnd, NewDlgState *st, const wchar_t *url, bool expand_playlist) {
-    if (!url || !ant_is_http_url(url)) return;
+    wchar_t eff[ANT_MAX_URL];
+    resolve_effective_url(url, eff, ANT_MAX_URL);
+    if (!eff[0] || !ant_is_http_url(eff)) return;
 
     cancel_active_probe(st);
     InterlockedExchange(&st->probe_cancel, 0);
@@ -331,7 +459,7 @@ static void start_async_probe(HWND hwnd, NewDlgState *st, const wchar_t *url, bo
     if (!args) return;
     args->hwnd = hwnd;
     args->gen = st->probe_gen;
-    ant_wstrcpy(args->url, ANT_MAX_URL, url);
+    ant_wstrcpy(args->url, ANT_MAX_URL, eff);
     args->expand_playlist = expand_playlist;
     args->cancel_ptr = &st->probe_cancel;
 
@@ -365,8 +493,11 @@ static void populate_probe_result(HWND hwnd, NewDlgState *st, AntMediaProbeResul
     }
 
     if (st->probe.kind == ANT_PROBE_DIRECT && !st->probe.is_live) {
-        if (st->probe.suggested_filename[0] && !st->user_edited_filename) {
-            SetWindowTextW(st->hwndFile, st->probe.suggested_filename);
+        EnableWindow(st->hwndFile, TRUE);
+        wchar_t cur_fn[MAX_PATH] = {0};
+        GetWindowTextW(st->hwndFile, cur_fn, MAX_PATH);
+        if (st->probe.suggested_filename[0] && (!st->user_edited_filename || !cur_fn[0])) {
+            set_filename_programmatic(st, st->probe.suggested_filename);
         }
         if (st->probe.direct_size > 0) {
             wchar_t sz[32], info_txt[160];
@@ -381,13 +512,11 @@ static void populate_probe_result(HWND hwnd, NewDlgState *st, AntMediaProbeResul
         return;
     }
 
-    if (st->probe.suggested_filename[0] && !st->user_edited_filename) {
-        SetWindowTextW(st->hwndFile, st->probe.suggested_filename);
-    }
-
     /* Playlist / Multi-video / Bilibili multi-P */
     if (st->probe.kind == ANT_PROBE_PLAYLIST && st->probe.entry_count > 0) {
         st->panel_mode = PANEL_PLAYLIST;
+        EnableWindow(st->hwndFile, FALSE);
+        set_filename_programmatic(st, ant_tr(STR_NEW_FILENAME_PLAYLIST_HINT));
         wchar_t hdr[320];
         swprintf(hdr, 320, L"[%ls] %ls (%d)",
                  st->probe.site_name[0] ? st->probe.site_name : L"Playlist",
@@ -430,6 +559,7 @@ static void populate_probe_result(HWND hwnd, NewDlgState *st, AntMediaProbeResul
     /* Live stream (yt-dlp live, HLS without ENDLIST, or radio stream) */
     if (st->probe.is_live) {
         st->panel_mode = PANEL_LIVE;
+        EnableWindow(st->hwndFile, TRUE);
         SetWindowTextW(st->hwndMediaStatus, ant_tr(STR_NEW_LIVE_BANNER));
         SendMessageW(st->hwndQuality, CB_RESETCONTENT, 0, 0);
         for (int i = 0; i < st->probe.quality_count; i++) {
@@ -438,12 +568,20 @@ static void populate_probe_result(HWND hwnd, NewDlgState *st, AntMediaProbeResul
             SendMessageW(st->hwndQuality, CB_ADDSTRING, 0, (LPARAM)item);
         }
         if (st->probe.quality_count > 0) SendMessageW(st->hwndQuality, CB_SETCURSEL, 0, 0);
+        wchar_t cur_fn[MAX_PATH] = {0};
+        GetWindowTextW(st->hwndFile, cur_fn, MAX_PATH);
+        if (!st->user_edited_filename || !cur_fn[0]) {
+            wchar_t sug[MAX_PATH] = {0};
+            build_probe_filename_for_selected_quality(st, sug, MAX_PATH);
+            if (sug[0]) set_filename_programmatic(st, sug);
+        }
         layout_media_panel(hwnd, st);
         return;
     }
 
     /* Single Video / HLS VOD */
     st->panel_mode = PANEL_SINGLE;
+    EnableWindow(st->hwndFile, TRUE);
     wchar_t dur_s[32], info_line[340];
     format_duration_hms(st->probe.duration_secs, dur_s, 32);
     if (st->probe.duration_secs > 0.0) {
@@ -473,6 +611,14 @@ static void populate_probe_result(HWND hwnd, NewDlgState *st, AntMediaProbeResul
         SendMessageW(st->hwndQuality, CB_ADDSTRING, 0, (LPARAM)item);
     }
     if (st->probe.quality_count > 0) SendMessageW(st->hwndQuality, CB_SETCURSEL, 0, 0);
+
+    wchar_t cur_fn[MAX_PATH] = {0};
+    GetWindowTextW(st->hwndFile, cur_fn, MAX_PATH);
+    if (!st->user_edited_filename || !cur_fn[0]) {
+        wchar_t sug[MAX_PATH] = {0};
+        build_probe_filename_for_selected_quality(st, sug, MAX_PATH);
+        if (sug[0]) set_filename_programmatic(st, sug);
+    }
 
     if (st->probe.has_playlist_ref) {
         if (st->probe.part_index > 0 && st->probe.part_total > 1) {
@@ -539,11 +685,9 @@ static void accept_dialog(HWND hwnd, NewDlgState *st) {
             AntMediaTaskSpec *sp = &st->batch->items[out_n++];
             ant_wstrcpy(sp->url, ANT_MAX_URL, e->url[0] ? e->url : url);
             ant_wstrcpy(sp->save_dir, MAX_PATH, dir);
-            wchar_t clean_title[200];
-            ant_wstrcpy(clean_title, 200, e->title);
-            ant_sanitize_filename(clean_title);
-            swprintf(sp->filename, MAX_PATH, L"%02u_%ls.%ls",
-                     e->index, clean_title, batch_audio ? L"m4a" : L"mp4");
+            wchar_t clean_fn[200];
+            ant_media_build_suggested_filename(e->title, NULL, batch_audio ? L"m4a" : L"mp4", clean_fn, 200);
+            swprintf(sp->filename, MAX_PATH, L"%02u_%ls", e->index, clean_fn);
             sp->threads = threads;
             sp->speed_limit_bps = speed_limit;
             sp->auto_start = st->auto_start;
@@ -565,9 +709,15 @@ static void accept_dialog(HWND hwnd, NewDlgState *st) {
     st->batch->items = (AntMediaTaskSpec *)calloc(1, sizeof(AntMediaTaskSpec));
     if (!st->batch->items) return;
     AntMediaTaskSpec *sp = &st->batch->items[0];
-    ant_wstrcpy(sp->url, ANT_MAX_URL, (st->has_probe && st->probe.canonical_url[0]) ? st->probe.canonical_url : url);
+    wchar_t eff_url[ANT_MAX_URL];
+    resolve_effective_url(url, eff_url, ANT_MAX_URL);
+    ant_wstrcpy(sp->url, ANT_MAX_URL, (st->has_probe && st->probe.canonical_url[0]) ? st->probe.canonical_url : eff_url);
     ant_wstrcpy(sp->save_dir, MAX_PATH, dir);
-    ant_wstrcpy(sp->filename, MAX_PATH, fname);
+    if (fname[0]) {
+        ant_wstrcpy(sp->filename, MAX_PATH, fname);
+    } else if (st->has_probe && st->probe.ok) {
+        build_probe_filename_for_selected_quality(st, sp->filename, MAX_PATH);
+    }
     sp->threads = threads;
     sp->speed_limit_bps = speed_limit;
     sp->auto_start = st->auto_start;
@@ -622,10 +772,10 @@ static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             HINSTANCE hi = g_app.hInstance;
             bool dark = ant_theme_is_dark();
             const AntThemeColors *c = ant_theme_colors();
-            int y = 16;
+            int y = 14;
             int lbl_w = 96;
             int edit_x = 114;
-            int edit_w = 422;
+            int edit_w = 442;
             DWORD edit_ex = dark ? 0 : WS_EX_CLIENTEDGE;
             DWORD edit_st = WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL | (dark ? WS_BORDER : 0);
 
@@ -639,6 +789,7 @@ static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             st->hwndUrl = CreateWindowExW(edit_ex, L"EDIT", st->initial_url, edit_st,
                                           edit_x, y, edit_w - 72, 24, hwnd, (HMENU)IDC_NEW_URL, hi, NULL);
             SendMessageW(st->hwndUrl, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
+            SendMessageW(st->hwndUrl, EM_SETCUEBANNER, TRUE, (LPARAM)ant_tr(STR_NEW_URL_PLACEHOLDER));
 
             st->hwndProbeBtn = CreateWindowExW(0, L"BUTTON", ant_tr(STR_NEW_BTN_PROBE),
                                                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
@@ -646,7 +797,19 @@ static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                                                hwnd, (HMENU)IDC_NEW_BTN_PROBE, hi, NULL);
             SendMessageW(st->hwndProbeBtn, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
 
-            y += 34;
+            st->hwndSupportHint = CreateWindowExW(0, L"STATIC", ant_tr(STR_NEW_SUPPORT_SUMMARY),
+                                                  WS_CHILD | WS_VISIBLE | SS_LEFT | SS_ENDELLIPSIS,
+                                                  edit_x, 43, edit_w - 72, 18,
+                                                  hwnd, (HMENU)IDC_NEW_SUPPORT_HINT, hi, NULL);
+            SendMessageW(st->hwndSupportHint, WM_SETFONT, (WPARAM)g_app.hFontSmall, TRUE);
+
+            st->hwndSupportToggle = CreateWindowExW(0, L"BUTTON", ant_tr(STR_NEW_SUPPORT_BTN_MORE),
+                                                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+                                                    edit_x + edit_w - 64, 40, 64, 20,
+                                                    hwnd, (HMENU)IDC_NEW_SUPPORT_TOGGLE, hi, NULL);
+            SendMessageW(st->hwndSupportToggle, WM_SETFONT, (WPARAM)g_app.hFontSmall, TRUE);
+
+            y = 66;
             ADD_LABEL(ant_tr(STR_NEW_LBL_DIR), y);
             st->hwndDir = CreateWindowExW(edit_ex, L"EDIT", st->save_dir, edit_st,
                                           edit_x, y, edit_w - 84, 24, hwnd, (HMENU)IDC_NEW_DIR, hi, NULL);
@@ -656,15 +819,20 @@ static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                                            edit_x + edit_w - 76, y, 76, 24, hwnd, (HMENU)IDC_NEW_BROWSE, hi, NULL);
             SendMessageW(hBrowse, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
 
-            y += 34;
+            y = 100;
             ADD_LABEL(ant_tr(STR_NEW_LBL_FILENAME), y);
-            wchar_t init_fn[MAX_PATH] = {0};
-            if (st->initial_url[0]) ant_extract_filename_from_url(st->initial_url, init_fn, MAX_PATH);
-            st->hwndFile = CreateWindowExW(edit_ex, L"EDIT", init_fn, edit_st,
+            st->hwndFile = CreateWindowExW(edit_ex, L"EDIT", L"", edit_st,
                                            edit_x, y, edit_w, 24, hwnd, (HMENU)IDC_NEW_FILENAME, hi, NULL);
             SendMessageW(st->hwndFile, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
+            st->hwndOrigNameBtn = CreateWindowExW(0, L"BUTTON", ant_tr(STR_NEW_BTN_USE_ORIG_NAME),
+                                                  WS_CHILD | WS_TABSTOP | BS_OWNERDRAW,
+                                                  edit_x + edit_w - 76, y, 76, 24,
+                                                  hwnd, (HMENU)IDC_NEW_BTN_ORIG_NAME, hi, NULL);
+            SendMessageW(st->hwndOrigNameBtn, WM_SETFONT, (WPARAM)g_app.hFontSmall, TRUE);
+            ant_wstrcpy(st->last_url, ANT_MAX_URL, st->initial_url);
+            update_filename_for_url(st, st->initial_url);
 
-            y += 34;
+            y = 134;
             ADD_LABEL(ant_tr(STR_NEW_LBL_THREADS), y);
             st->hwndThreads = CreateWindowExW(0, L"COMBOBOX", NULL,
                                               WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL,
@@ -681,14 +849,14 @@ static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
 
             HWND hLimLbl = CreateWindowExW(0, L"STATIC", ant_tr(STR_NEW_LBL_LIMIT),
                                            WS_CHILD | WS_VISIBLE | SS_RIGHT,
-                                           edit_x + 124, y + 3, 174, 20, hwnd, NULL, hi, NULL);
+                                           edit_x + 124, y + 3, 186, 20, hwnd, NULL, hi, NULL);
             SendMessageW(hLimLbl, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
 
             st->hwndLimit = CreateWindowExW(edit_ex, L"EDIT", L"0", edit_st | ES_NUMBER,
-                                            edit_x + 304, y, 118, 24, hwnd, (HMENU)IDC_NEW_LIMIT, hi, NULL);
+                                            edit_x + 316, y, 126, 24, hwnd, (HMENU)IDC_NEW_LIMIT, hi, NULL);
             SendMessageW(st->hwndLimit, WM_SETFONT, (WPARAM)g_app.hFontUI, TRUE);
 
-            y += 34;
+            y = 168;
             st->auto_start = true;
             st->hwndAuto = CreateWindowExW(0, L"BUTTON", ant_tr(STR_NEW_CHK_AUTOSTART),
                                            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
@@ -785,8 +953,12 @@ static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             SetFocus(st->hwndUrl);
             SendMessageW(st->hwndUrl, EM_SETSEL, 0, -1);
 
-            if (st->initial_url[0] && ant_media_is_monitorable_url(st->initial_url)) {
-                start_async_probe(hwnd, st, st->initial_url, false);
+            if (st->initial_url[0]) {
+                wchar_t eff[ANT_MAX_URL];
+                resolve_effective_url(st->initial_url, eff, ANT_MAX_URL);
+                if (ant_media_is_monitorable_url(eff)) {
+                    start_async_probe(hwnd, st, eff, false);
+                }
             }
             return 0;
         }
@@ -800,11 +972,51 @@ static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
         case WM_PAINT: {
             PAINTSTRUCT ps;
             HDC hdc = BeginPaint(hwnd, &ps);
-            if (st && st->panel_mode != PANEL_NONE) {
+            if (st) {
                 const AntThemeColors *c = ant_theme_colors();
+                bool dark = ant_theme_is_dark();
                 RECT rc;
                 GetClientRect(hwnd, &rc);
-                ant_gfx_draw_line(hdc, 20.0f, 212.0f, (float)(rc.right - 20), 212.0f, c->border, 1.0f);
+                int w = rc.right - rc.left;
+
+                if (st->show_supported_details && st->support_card_y >= 0) {
+                    int cy = st->support_card_y;
+                    RECT card = { 20, cy, w - 20, cy + 156 };
+                    ant_gfx_round_rect(hdc, card, dark ? 7.0f : 5.0f, c->bg_surface, c->border, 1.0f);
+
+                    SetBkMode(hdc, TRANSPARENT);
+                    HGDIOBJ of = SelectObject(hdc, g_app.hFontBold);
+                    SetTextColor(hdc, c->text_primary);
+                    RECT r_title = { 32, cy + 8, w - 32, cy + 28 };
+                    DrawTextW(hdc, ant_tr(STR_NEW_SUPPORT_CARD_TITLE), -1, &r_title,
+                              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+                    SelectObject(hdc, g_app.hFontSmall);
+                    SetTextColor(hdc, c->text_secondary);
+                    static const AntStrId lines[4] = {
+                        STR_NEW_SUPPORT_LINE_HTTP,
+                        STR_NEW_SUPPORT_LINE_VIDEO,
+                        STR_NEW_SUPPORT_LINE_HLS,
+                        STR_NEW_SUPPORT_LINE_ED2K
+                    };
+                    int ly = cy + 31;
+                    for (int i = 0; i < 4; i++) {
+                        const wchar_t *txt = ant_tr(lines[i]);
+                        RECT r_calc = { 32, ly, w - 32, ly + 40 };
+                        int th = DrawTextW(hdc, txt, -1, &r_calc,
+                                           DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT);
+                        RECT r_line = { 32, ly, w - 32, ly + th };
+                        DrawTextW(hdc, txt, -1, &r_line,
+                                  DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX);
+                        ly += (th > 0 ? th : 16) + 5;
+                    }
+                    SelectObject(hdc, of);
+                }
+
+                if (st->panel_mode != PANEL_NONE && st->media_divider_y >= 0) {
+                    ant_gfx_draw_line(hdc, 20.0f, (float)st->media_divider_y,
+                                      (float)(w - 20), (float)st->media_divider_y, c->border, 1.0f);
+                }
             }
             EndPaint(hwnd, &ps);
             return 0;
@@ -815,7 +1027,9 @@ static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             HDC hdc = (HDC)wParam;
             HWND hCtl = (HWND)lParam;
             COLORREF fg = c->text_primary;
-            if (st && hCtl == st->hwndMediaStatus) {
+            if (st && hCtl == st->hwndSupportHint) {
+                fg = c->text_secondary;
+            } else if (st && hCtl == st->hwndMediaStatus) {
                 if (st->panel_mode == PANEL_LIVE) fg = RGB(230, 57, 70);
                 else if (st->panel_mode == PANEL_ERROR) fg = c->status_error;
                 else if (st->panel_mode == PANEL_PROBING) fg = c->accent;
@@ -862,7 +1076,8 @@ static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             SetBkMode(dis->hDC, TRANSPARENT);
             HFONT uf = primary ? g_app.hFontBold : g_app.hFontUI;
             if (dis->CtlID == IDC_NEW_SELECT_ALL || dis->CtlID == IDC_NEW_SELECT_NONE ||
-                dis->CtlID == IDC_NEW_EXPAND_LIST) {
+                dis->CtlID == IDC_NEW_EXPAND_LIST || dis->CtlID == IDC_NEW_SUPPORT_TOGGLE ||
+                dis->CtlID == IDC_NEW_BTN_ORIG_NAME) {
                 uf = g_app.hFontSmall;
             }
             HGDIOBJ of = SelectObject(dis->hDC, uf);
@@ -882,10 +1097,11 @@ static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
         case WM_TIMER:
             if (st && wParam == TIMER_AUTO_PROBE) {
                 KillTimer(hwnd, TIMER_AUTO_PROBE);
-                wchar_t url[ANT_MAX_URL] = {0};
+                wchar_t url[ANT_MAX_URL] = {0}, eff[ANT_MAX_URL] = {0};
                 GetWindowTextW(st->hwndUrl, url, ANT_MAX_URL);
-                if (ant_media_is_monitorable_url(url)) {
-                    start_async_probe(hwnd, st, url, false);
+                resolve_effective_url(url, eff, ANT_MAX_URL);
+                if (ant_media_is_monitorable_url(eff)) {
+                    start_async_probe(hwnd, st, eff, false);
                 }
             }
             return 0;
@@ -913,23 +1129,58 @@ static LRESULT CALLBACK new_dlg_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             if (id == IDC_NEW_URL && code == EN_CHANGE) {
                 wchar_t url[ANT_MAX_URL] = {0};
                 GetWindowTextW(st->hwndUrl, url, ANT_MAX_URL);
-                if (!st->user_edited_filename && ant_is_supported_url(url)) {
-                    wchar_t fname[MAX_PATH] = {0};
-                    ant_extract_filename_from_url(url, fname, MAX_PATH);
-                    SetWindowTextW(st->hwndFile, fname);
+                if (wcscmp(url, st->last_url) != 0) {
+                    ant_wstrcpy(st->last_url, ANT_MAX_URL, url);
+                    st->user_edited_filename = false;
+                    EnableWindow(st->hwndFile, TRUE);
+                    if (st->has_probe) {
+                        ant_media_probe_free(&st->probe);
+                        memset(&st->probe, 0, sizeof(st->probe));
+                        st->has_probe = false;
+                    }
+                    if (st->panel_mode != PANEL_NONE) {
+                        st->panel_mode = PANEL_NONE;
+                        layout_media_panel(hwnd, st);
+                    }
                 }
-                if (ant_media_is_monitorable_url(url)) {
+                update_filename_for_url(st, url);
+                wchar_t eff[ANT_MAX_URL];
+                resolve_effective_url(url, eff, ANT_MAX_URL);
+                if (ant_media_is_monitorable_url(eff)) {
                     SetTimer(hwnd, TIMER_AUTO_PROBE, 250, NULL);
                 } else {
                     KillTimer(hwnd, TIMER_AUTO_PROBE);
                 }
             } else if (id == IDC_NEW_FILENAME && code == EN_CHANGE) {
-                if (GetFocus() == st->hwndFile) st->user_edited_filename = true;
+                if (!st->updating_filename) {
+                    wchar_t cur_fn[MAX_PATH] = {0};
+                    GetWindowTextW(st->hwndFile, cur_fn, MAX_PATH);
+                    if (cur_fn[0] == L'\0') {
+                        st->user_edited_filename = false;
+                    } else if (GetFocus() == st->hwndFile) {
+                        st->user_edited_filename = true;
+                    }
+                }
+            } else if (id == IDC_NEW_BTN_ORIG_NAME) {
+                wchar_t sug[MAX_PATH] = {0};
+                build_probe_filename_for_selected_quality(st, sug, MAX_PATH);
+                if (sug[0]) {
+                    set_filename_programmatic(st, sug);
+                    st->user_edited_filename = false;
+                    SetFocus(st->hwndFile);
+                    SendMessageW(st->hwndFile, EM_SETSEL, 0, -1);
+                }
+            } else if (id == IDC_NEW_QUALITY && code == CBN_SELCHANGE) {
+                sync_filename_ext_for_quality(st);
+            } else if (id == IDC_NEW_SUPPORT_TOGGLE) {
+                st->show_supported_details = !st->show_supported_details;
+                layout_media_panel(hwnd, st);
             } else if (id == IDC_NEW_BTN_PROBE) {
-                wchar_t url[ANT_MAX_URL] = {0};
+                wchar_t url[ANT_MAX_URL] = {0}, eff[ANT_MAX_URL] = {0};
                 GetWindowTextW(st->hwndUrl, url, ANT_MAX_URL);
-                if (ant_is_http_url(url)) {
-                    start_async_probe(hwnd, st, url, false);
+                resolve_effective_url(url, eff, ANT_MAX_URL);
+                if (ant_is_http_url(eff)) {
+                    start_async_probe(hwnd, st, eff, false);
                 }
             } else if (id == IDC_NEW_EXPAND_LIST) {
                 if (st->has_probe && st->probe.playlist_url[0]) {
@@ -1019,7 +1270,7 @@ bool ant_show_new_task_dialog_batch(HWND hwndParent, const wchar_t *prefill_url,
         ex_style |= WS_EX_TOPMOST;
     }
 
-    RECT wr = { 0, 0, 556, 262 };
+    RECT wr = { 0, 0, 576, 254 };
     AdjustWindowRectEx(&wr, style, FALSE, ex_style);
     int w = wr.right - wr.left;
     int h = wr.bottom - wr.top;

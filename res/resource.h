@@ -72,6 +72,9 @@
 #define IDC_NEW_SELECT_NONE     2215
 #define IDC_NEW_LIVE_MAX_MIN    2216
 #define IDC_NEW_COOKIE_GUIDE    2217
+#define IDC_NEW_SUPPORT_HINT    2218
+#define IDC_NEW_SUPPORT_TOGGLE  2219
+#define IDC_NEW_BTN_ORIG_NAME   2220
 #define IDC_NEW_OK              IDOK
 #define IDC_NEW_CANCEL          IDCANCEL
 

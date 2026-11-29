@@ -84,6 +84,47 @@ bool ant_ytdlp_parse_final_path_line(const char *line, wchar_t *out_path, size_t
     return out_path[0] != L'\0';
 }
 
+void ant_ytdlp_strip_media_ext(const wchar_t *filename, wchar_t *out_stem, size_t cap) {
+    if (!out_stem || cap == 0) return;
+    out_stem[0] = L'\0';
+    if (!filename || !filename[0]) return;
+    ant_wstrcpy(out_stem, cap, filename);
+    wchar_t *dot = wcsrchr(out_stem, L'.');
+    if (!dot || dot == out_stem) return;
+
+    static const wchar_t *const media_exts[] = {
+        L"mp4", L"m4a", L"mkv", L"webm", L"mp3", L"ts",
+        L"flv", L"mov", L"aac", L"opus", L"wav", L"flac", L"ogg"
+    };
+    const wchar_t *ext = dot + 1;
+    for (size_t i = 0; i < sizeof(media_exts) / sizeof(media_exts[0]); i++) {
+        if (_wcsicmp(ext, media_exts[i]) == 0) {
+            *dot = L'\0';
+            break;
+        }
+    }
+}
+
+void ant_ytdlp_escape_output_template(const wchar_t *stem, wchar_t *out, size_t cap) {
+    if (!out || cap == 0) return;
+    out[0] = L'\0';
+    if (!stem || !stem[0]) return;
+    size_t o = 0;
+    for (size_t i = 0; stem[i] && o + 1 < cap; i++) {
+        wchar_t ch = stem[i];
+        if (ch == L'%') {
+            if (o + 2 >= cap) break;
+            out[o++] = L'%';
+            out[o++] = L'%';
+        } else if (ch == L'"') {
+            out[o++] = L'_';
+        } else {
+            out[o++] = ch;
+        }
+    }
+    out[o] = L'\0';
+}
+
 static bool file_is_fresh_json(const wchar_t *path) {
     if (!path || !path[0]) return false;
     WIN32_FILE_ATTRIBUTE_DATA fad;
@@ -231,15 +272,15 @@ static void proto_ytdlp_run_task(AntTask *task, const AntEngineCallbacks *cb) {
     swprintf(tmp_dir, MAX_PATH, L"%ls\\.ant_ytdlp_%08X", task->save_dir, url_crc);
     ant_storage_ensure_dir(tmp_dir);
 
-    /* Strip extension from custom filename so yt-dlp appends accurate container ext */
+    /* Strip known container extension from custom filename and escape '%' for yt-dlp -o */
     wchar_t out_stem[MAX_PATH] = {0};
+    wchar_t escaped_stem[MAX_PATH * 2] = {0};
     if (task->custom_filename && task->filename[0]) {
-        ant_wstrcpy(out_stem, MAX_PATH, task->filename);
-        wchar_t *dot = wcsrchr(out_stem, L'.');
-        if (dot && dot > out_stem && wcslen(dot) <= 5) *dot = L'\0';
+        ant_ytdlp_strip_media_ext(task->filename, out_stem, MAX_PATH);
+        ant_ytdlp_escape_output_template(out_stem, escaped_stem, MAX_PATH * 2);
     }
 
-    wchar_t cmd[ANT_MAX_URL + MAX_PATH * 5 + 1024];
+    wchar_t cmd[ANT_MAX_URL + MAX_PATH * 6 + 1024];
     size_t cap = sizeof(cmd) / sizeof(cmd[0]);
     size_t pos = 0;
 
@@ -316,8 +357,8 @@ static void proto_ytdlp_run_task(AntTask *task, const AntEngineCallbacks *cb) {
     }
 
     pos += (size_t)swprintf(cmd + pos, cap - pos, L" -P \"temp:%ls\" -P \"home:%ls\"", tmp_dir, task->save_dir);
-    if (out_stem[0]) {
-        pos += (size_t)swprintf(cmd + pos, cap - pos, L" -o \"%ls.%%(ext)s\"", out_stem);
+    if (escaped_stem[0]) {
+        pos += (size_t)swprintf(cmd + pos, cap - pos, L" -o \"%ls.%%(ext)s\"", escaped_stem);
     } else {
         pos += (size_t)swprintf(cmd + pos, cap - pos, L" -o \"%%(title).120s.%%(ext)s\"");
     }

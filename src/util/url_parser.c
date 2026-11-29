@@ -81,6 +81,124 @@ bool ant_is_http_url(const wchar_t *text) {
            (_wcsnicmp(text, L"https://", 8) == 0 && text[8] != L'\0');
 }
 
+static int b64_val(wchar_t c) {
+    if (c >= L'A' && c <= L'Z') return (int)(c - L'A');
+    if (c >= L'a' && c <= L'z') return (int)(c - L'a' + 26);
+    if (c >= L'0' && c <= L'9') return (int)(c - L'0' + 52);
+    if (c == L'+' || c == L'-') return 62;
+    if (c == L'/' || c == L'_') return 63;
+    return -1;
+}
+
+static bool b64_decode_wide(const wchar_t *b64, size_t b64_len, char *out, size_t out_cap, size_t *out_len) {
+    if (!b64 || !out || out_cap == 0) return false;
+    uint32_t acc = 0;
+    int bits = 0;
+    size_t n = 0;
+    for (size_t i = 0; i < b64_len; i++) {
+        wchar_t c = b64[i];
+        if (c == L'=') break;
+        if (c == L' ' || c == L'\t' || c == L'\r' || c == L'\n') continue;
+        int v = b64_val(c);
+        if (v < 0) return false;
+        acc = (acc << 6) | (uint32_t)v;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            if (n + 1 >= out_cap) return false;
+            out[n++] = (char)((acc >> bits) & 0xFF);
+        }
+    }
+    out[n] = '\0';
+    if (out_len) *out_len = n;
+    return n > 0;
+}
+
+static bool is_encoded_scheme(const wchar_t *p) {
+    if (!p) return false;
+    return (_wcsnicmp(p, L"thunder://", 10) == 0) ||
+           (_wcsnicmp(p, L"flashget://", 11) == 0) ||
+           (_wcsnicmp(p, L"qqdl://", 7) == 0);
+}
+
+bool ant_decode_download_url(const wchar_t *raw_url, wchar_t *out_url, size_t out_cap) {
+    if (!raw_url || !out_url || out_cap == 0) return false;
+    out_url[0] = L'\0';
+
+    const wchar_t *p = raw_url;
+    while (*p == L' ' || *p == L'\t' || *p == L'\r' || *p == L'\n') p++;
+
+    int kind = 0; /* 1=thunder, 2=flashget, 3=qqdl */
+    const wchar_t *payload = NULL;
+    if (_wcsnicmp(p, L"thunder://", 10) == 0) {
+        kind = 1;
+        payload = p + 10;
+    } else if (_wcsnicmp(p, L"flashget://", 11) == 0) {
+        kind = 2;
+        payload = p + 11;
+    } else if (_wcsnicmp(p, L"qqdl://", 7) == 0) {
+        kind = 3;
+        payload = p + 7;
+    } else {
+        return false;
+    }
+
+    const wchar_t *end = payload;
+    while (*end && *end != L' ' && *end != L'\t' && *end != L'\r' && *end != L'\n') {
+        if (kind == 2 && *end == L'&') break; /* flashget://...&uid */
+        end++;
+    }
+    while (end > payload && end[-1] == L'/') end--;
+    size_t plen = (size_t)(end - payload);
+    if (plen < 4) return false;
+
+    char raw_bytes[ANT_MAX_URL * 3];
+    size_t raw_len = 0;
+    if (!b64_decode_wide(payload, plen, raw_bytes, sizeof(raw_bytes), &raw_len)) {
+        return false;
+    }
+
+    const char *inner = raw_bytes;
+    size_t ilen = raw_len;
+    if (kind == 1) {
+        /* Thunder: "AA" + url + "ZZ" */
+        if (ilen < 5 || strncmp(inner, "AA", 2) != 0 || strncmp(inner + ilen - 2, "ZZ", 2) != 0) {
+            return false;
+        }
+        inner += 2;
+        ilen -= 4;
+    } else if (kind == 2) {
+        /* FlashGet: "[FLASHGET]" + url + "[FLASHGET]" */
+        if (ilen < 21 || strncmp(inner, "[FLASHGET]", 10) != 0 ||
+            strncmp(inner + ilen - 10, "[FLASHGET]", 10) != 0) {
+            return false;
+        }
+        inner += 10;
+        ilen -= 20;
+    }
+
+    char inner_copy[ANT_MAX_URL * 3];
+    if (ilen == 0 || ilen >= sizeof(inner_copy)) return false;
+    memcpy(inner_copy, inner, ilen);
+    inner_copy[ilen] = '\0';
+
+    wchar_t decoded[ANT_MAX_URL];
+    ant_utf8_to_wide(inner_copy, decoded, ANT_MAX_URL);
+
+    if (ant_is_http_url(decoded)) {
+        AntParsedUrl parsed;
+        if (!ant_parse_url(decoded, &parsed)) return false;
+    } else if (ant_is_ed2k_url(decoded)) {
+        AntEd2kLink link;
+        if (!ant_ed2k_parse_link(decoded, &link)) return false;
+    } else {
+        return false;
+    }
+
+    ant_wstrcpy(out_url, out_cap, decoded);
+    return out_url[0] != L'\0';
+}
+
 bool ant_is_supported_url(const wchar_t *text) {
     if (!text) return false;
     if (ant_is_http_url(text)) return true;
@@ -88,7 +206,8 @@ bool ant_is_supported_url(const wchar_t *text) {
         AntEd2kLink link;
         return ant_ed2k_parse_link(text, &link);
     }
-    return false;
+    wchar_t decoded[ANT_MAX_URL];
+    return ant_decode_download_url(text, decoded, ANT_MAX_URL);
 }
 
 bool ant_normalize_launch_url(const wchar_t *raw, wchar_t *out_url, size_t out_cap) {
@@ -140,6 +259,11 @@ bool ant_normalize_launch_url(const wchar_t *raw, wchar_t *out_url, size_t out_c
         ant_wstrcpy(buf, ANT_MAX_URL, norm);
     }
 
+    wchar_t decoded[ANT_MAX_URL];
+    if (ant_decode_download_url(buf, decoded, ANT_MAX_URL)) {
+        ant_wstrcpy(buf, ANT_MAX_URL, decoded);
+    }
+
     if (ant_is_http_url(buf)) {
         AntParsedUrl parsed;
         if (!ant_parse_url(buf, &parsed)) return false;
@@ -185,7 +309,8 @@ bool ant_extract_clipboard_url(const wchar_t *text, wchar_t *out_url, size_t out
     while (*p == L' ' || *p == L'\t' || *p == L'\r' || *p == L'\n') p++;
     bool is_http = ant_is_http_url(p);
     bool is_ed2k = !is_http && ant_is_ed2k_url(p);
-    if (!is_http && !is_ed2k) return false;
+    bool is_enc  = !is_http && !is_ed2k && is_encoded_scheme(p);
+    if (!is_http && !is_ed2k && !is_enc) return false;
 
     const wchar_t *start = p;
     while (*p && *p != L'\r' && *p != L'\n') {
@@ -216,6 +341,16 @@ bool ant_extract_clipboard_url(const wchar_t *text, wchar_t *out_url, size_t out
 
     memcpy(out_url, start, len * sizeof(wchar_t));
     out_url[len] = L'\0';
+
+    if (is_enc) {
+        wchar_t decoded[ANT_MAX_URL];
+        if (!ant_decode_download_url(out_url, decoded, ANT_MAX_URL)) {
+            out_url[0] = L'\0';
+            return false;
+        }
+        ant_wstrcpy(out_url, out_cap, decoded);
+        return true;
+    }
 
     if (is_ed2k) {
         AntEd2kLink link;
@@ -318,6 +453,10 @@ static bool ext_matches_list(const wchar_t *ext, const wchar_t *ext_list) {
 
 bool ant_is_downloadable_url(const wchar_t *url, const wchar_t *ext_list) {
     if (!url) return false;
+    wchar_t decoded[ANT_MAX_URL];
+    if (ant_decode_download_url(url, decoded, ANT_MAX_URL)) {
+        return ant_is_downloadable_url(decoded, ext_list);
+    }
     if (ant_is_ed2k_url(url)) {
         AntEd2kLink link;
         return ant_ed2k_parse_link(url, &link);
@@ -459,6 +598,11 @@ void ant_extract_filename_from_url(const wchar_t *url, wchar_t *out, size_t out_
     if (!out || out_cap == 0) return;
     ant_wstrcpy(out, out_cap, L"download.bin");
     if (!url || !url[0]) return;
+
+    wchar_t decoded[ANT_MAX_URL];
+    if (ant_decode_download_url(url, decoded, ANT_MAX_URL)) {
+        url = decoded;
+    }
 
     if (ant_is_ed2k_url(url)) {
         AntEd2kLink link;

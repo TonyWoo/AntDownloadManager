@@ -22,6 +22,7 @@ typedef struct {
 } AntCmdLineOptions;
 
 bool ant_is_http_url(const wchar_t *text);
+bool ant_decode_download_url(const wchar_t *raw_url, wchar_t *out_url, size_t out_cap);
 bool ant_is_supported_url(const wchar_t *text);
 bool ant_normalize_launch_url(const wchar_t *raw, wchar_t *out_url, size_t out_cap);
 void ant_parse_cmdline_args(int argc, const wchar_t *const *argv, AntCmdLineOptions *out);

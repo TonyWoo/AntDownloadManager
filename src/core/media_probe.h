@@ -84,6 +84,10 @@ typedef struct {
 } AntMediaProbeResult;
 
 /* Pure helpers (exposed for unit tests) */
+void ant_media_build_suggested_filename(const wchar_t *title,
+                                        const wchar_t *fallback_stem,
+                                        const wchar_t *ext,
+                                        wchar_t *out, size_t cap);
 void ant_media_classify_error(const char *stderr_utf8, AntMediaErrorCode *out_code,
                               wchar_t *out_msg, size_t cap);
 void ant_media_extract_qualities_from_json(const AntJsonVal *root, AntMediaProbeResult *out);

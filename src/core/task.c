@@ -23,6 +23,11 @@ AntTask *ant_task_create(uint32_t id, const wchar_t *url, const wchar_t *save_di
     AntTask *task = (AntTask *)calloc(1, sizeof(AntTask));
     if (!task) return NULL;
 
+    wchar_t decoded_url[ANT_MAX_URL];
+    if (ant_decode_download_url(url, decoded_url, ANT_MAX_URL)) {
+        url = decoded_url;
+    }
+
     task->id = id;
     ant_wstrcpy(task->url, ANT_MAX_URL, url);
     ant_wstrcpy(task->final_url, ANT_MAX_URL, url);

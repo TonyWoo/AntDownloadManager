@@ -156,6 +156,41 @@ static void test_cmdline_parser(void) {
     const wchar_t *argv_bg[] = { L"AntGet.exe", L"--background" };
     ant_parse_cmdline_args(2, argv_bg, &opt);
     ASSERT_TRUE(!opt.has_url && opt.start_minimized, "--background sets start_minimized");
+
+    /* thunder://, flashget://, and qqdl:// base64 link decoding */
+    const wchar_t *th_http = L"thunder://QUFodHRwczovL2V4YW1wbGUuY29tL2FyY2hpdmUuemlwWlo=";
+    const wchar_t *th_ed2k = L"thunder://QUFlZDJrOi8vfGZpbGV8dWJ1bnR1Lmlzb3wxMDQ4NTc2fDAxMjM0NTY3ODlBQkNERUYwMTIzNDU2Nzg5QUJDREVGfC9aWg==";
+    const wchar_t *fg_http = L"flashget://W0ZMQVNIR0VUXWh0dHBzOi8vY2RuLmV4YW1wbGUuY29tL2FwcC5leGVbRkxBU0hHRVRd&12345";
+    const wchar_t *qq_http = L"qqdl://aHR0cHM6Ly9jZG4uZXhhbXBsZS5jb20vZGF0YS43eg==";
+    const wchar_t *th_ftp  = L"thunder://QUFmdHA6Ly9leGFtcGxlLmNvbS9hLnppcFpa";
+
+    wchar_t dec[ANT_MAX_URL];
+    ASSERT_TRUE(ant_decode_download_url(th_http, dec, ANT_MAX_URL) &&
+                wcscmp(dec, L"https://example.com/archive.zip") == 0,
+                "decode thunder:// https link");
+    ASSERT_TRUE(ant_decode_download_url(th_ed2k, dec, ANT_MAX_URL) &&
+                wcscmp(dec, L"ed2k://|file|ubuntu.iso|1048576|0123456789ABCDEF0123456789ABCDEF|/") == 0,
+                "decode thunder:// ed2k link");
+    ASSERT_TRUE(ant_decode_download_url(fg_http, dec, ANT_MAX_URL) &&
+                wcscmp(dec, L"https://cdn.example.com/app.exe") == 0,
+                "decode flashget:// link with &uid");
+    ASSERT_TRUE(ant_decode_download_url(qq_http, dec, ANT_MAX_URL) &&
+                wcscmp(dec, L"https://cdn.example.com/data.7z") == 0,
+                "decode qqdl:// link");
+    ASSERT_TRUE(!ant_decode_download_url(th_ftp, dec, ANT_MAX_URL),
+                "reject thunder:// wrapping unsupported ftp:// scheme");
+    ASSERT_TRUE(!ant_decode_download_url(L"thunder://!!!invalid!!!", dec, ANT_MAX_URL),
+                "reject invalid base64 thunder://");
+
+    ASSERT_TRUE(ant_is_supported_url(th_http), "thunder:// accepted as supported URL");
+    ASSERT_TRUE(ant_is_downloadable_url(th_http, L"zip,exe"), "thunder:// zip matched by downloadable filter");
+    wchar_t clip[ANT_MAX_URL];
+    ASSERT_TRUE(ant_extract_clipboard_url(th_http, clip, ANT_MAX_URL) &&
+                wcscmp(clip, L"https://example.com/archive.zip") == 0,
+                "clipboard extracts & decodes thunder://");
+    wchar_t fn[MAX_PATH];
+    ant_extract_filename_from_url(th_http, fn, MAX_PATH);
+    ASSERT_TRUE(wcscmp(fn, L"archive.zip") == 0, "extract filename from thunder://");
 }
 
 static void test_segment_init_and_steal(void) {
@@ -1599,6 +1634,54 @@ static void test_media_probe_and_ytdlp_parsers(void) {
     /* 5. Protocol registry routes YouTube to YTDLP */
     const AntProtocolHandler *h_yt = ant_protocol_find_for_uri(L"https://www.youtube.com/watch?v=dQw4w9WgXcQ");
     ASSERT_TRUE(h_yt && h_yt->id == ANT_PROTO_YTDLP, "protocol registry routes YouTube to YTDLP plugin");
+
+    /* 6. Original video filename sanitization, surrogate safety, reserved names & audio ext */
+    wchar_t fn_out[MAX_PATH];
+    ant_media_build_suggested_filename(L"  YouTube: How to Build? *100%* <Fast>  ", L"dQw4w9WgXcQ", L"mp4", fn_out, MAX_PATH);
+    ASSERT_TRUE(wcscmp(fn_out, L"YouTube_ How to Build_ _100%_ _Fast_.mp4") == 0,
+                "sanitize illegal chars and trim spaces in video title");
+
+    ant_media_build_suggested_filename(L"...", L"dQw4w9WgXcQ", L"mp4", fn_out, MAX_PATH);
+    ASSERT_TRUE(wcscmp(fn_out, L"dQw4w9WgXcQ.mp4") == 0,
+                "dots-only title falls back to video ID rather than download.bin");
+
+    ant_media_build_suggested_filename(L"CON", L"fallback", L"mp4", fn_out, MAX_PATH);
+    ASSERT_TRUE(wcscmp(fn_out, L"_CON.mp4") == 0, "Windows reserved device name prefixed with _");
+
+    wchar_t emoji_title[200];
+    for (int i = 0; i < 139; i++) emoji_title[i] = L'A';
+    emoji_title[139] = 0xD83D; /* UTF-16 high surrogate at boundary 140 */
+    emoji_title[140] = 0xDE00;
+    emoji_title[141] = L'\0';
+    ant_media_build_suggested_filename(emoji_title, L"id1", L"mp4", fn_out, MAX_PATH);
+    size_t fn_len = wcslen(fn_out);
+    ASSERT_TRUE(fn_len == 143 && fn_out[138] == L'A' && fn_out[139] == L'.',
+                "UTF-16 surrogate pair is not split at truncation boundary");
+
+    /* 7. yt-dlp strip_media_ext & % template escaping */
+    wchar_t stem[MAX_PATH], esc[MAX_PATH * 2];
+    ant_ytdlp_strip_media_ext(L"AntGet v1.4 Release.mp4", stem, MAX_PATH);
+    ASSERT_TRUE(wcscmp(stem, L"AntGet v1.4 Release") == 0, "strip known .mp4 ext");
+    ant_ytdlp_strip_media_ext(L"Node.js 2026 Tutorial", stem, MAX_PATH);
+    ASSERT_TRUE(wcscmp(stem, L"Node.js 2026 Tutorial") == 0, "preserve non-media .js segment in title");
+    ant_ytdlp_escape_output_template(L"100% Real %(title)s", esc, MAX_PATH * 2);
+    ASSERT_TRUE(wcscmp(esc, L"100%% Real %%(title)s") == 0, "escape % to %% for yt-dlp -o template");
+
+    /* 8. Single-entry playlist with full formats keeps original video title */
+    const char *single_pl_json =
+        "{\"_type\":\"playlist\",\"title\":\"Wrapper\",\"entries\":[{"
+        "\"id\":\"abc12345678\",\"title\":\"Original YouTube Title 100%\",\"duration\":120.0,"
+        "\"extractor_key\":\"Youtube\",\"formats\":[{\"vcodec\":\"none\",\"acodec\":\"mp4a\",\"abr\":128.0}]"
+        "}]}";
+    root = ant_json_parse(single_pl_json, strlen(single_pl_json), NULL, 0);
+    ASSERT_TRUE(root != NULL, "parse single-entry playlist json");
+    memset(&pr, 0, sizeof(pr));
+    ASSERT_TRUE(!ant_media_extract_entries_from_json(root, L"https://www.youtube.com/watch?v=abc12345678", &pr),
+                "single-entry playlist with formats resolves as single video");
+    ASSERT_TRUE(pr.kind == ANT_PROBE_VIDEO &&
+                wcscmp(pr.suggested_filename, L"Original YouTube Title 100%.m4a") == 0,
+                "audio-only single entry uses original title with .m4a");
+    ant_json_free(root);
 }
 
 static void test_cookie_util_and_errors(void) {

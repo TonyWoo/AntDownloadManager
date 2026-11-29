@@ -26,6 +26,90 @@ void ant_media_probe_free(AntMediaProbeResult *res) {
     res->entry_count = 0;
 }
 
+static bool is_windows_reserved_name(const wchar_t *stem) {
+    if (!stem || !stem[0]) return false;
+    static const wchar_t *const reserved[] = {
+        L"CON", L"PRN", L"AUX", L"NUL",
+        L"COM1", L"COM2", L"COM3", L"COM4", L"COM5", L"COM6", L"COM7", L"COM8", L"COM9",
+        L"LPT1", L"LPT2", L"LPT3", L"LPT4", L"LPT5", L"LPT6", L"LPT7", L"LPT8", L"LPT9"
+    };
+    for (size_t i = 0; i < sizeof(reserved) / sizeof(reserved[0]); i++) {
+        if (_wcsicmp(stem, reserved[i]) == 0) return true;
+    }
+    return false;
+}
+
+static void clean_filename_stem(const wchar_t *src, wchar_t *dst, size_t max_chars) {
+    if (!dst || max_chars == 0) return;
+    dst[0] = L'\0';
+    if (!src || !src[0]) return;
+
+    const wchar_t *bad = L"\\/:*?\"<>|";
+    size_t len = 0;
+    bool prev_space = true; /* skip leading whitespace */
+
+    for (const wchar_t *p = src; *p && len + 1 < max_chars; p++) {
+        wchar_t ch = *p;
+        if (ch == L'\r' || ch == L'\n' || ch == L'\t' || ch == L' ') {
+            if (!prev_space) {
+                dst[len++] = L' ';
+                prev_space = true;
+            }
+            continue;
+        }
+        prev_space = false;
+        if (ch < 32 || wcschr(bad, ch) != NULL) {
+            dst[len++] = L'_';
+        } else {
+            dst[len++] = ch;
+        }
+    }
+
+    /* Do not split a UTF-16 surrogate pair at the truncation boundary */
+    if (len > 0 && dst[len - 1] >= 0xD800 && dst[len - 1] <= 0xDBFF) {
+        len--;
+    }
+
+    while (len > 0 && (dst[len - 1] == L' ' || dst[len - 1] == L'.')) {
+        len--;
+    }
+    dst[len] = L'\0';
+
+    if (is_windows_reserved_name(dst) && len + 2 < max_chars) {
+        memmove(dst + 1, dst, (len + 1) * sizeof(wchar_t));
+        dst[0] = L'_';
+    }
+}
+
+void ant_media_build_suggested_filename(const wchar_t *title,
+                                        const wchar_t *fallback_stem,
+                                        const wchar_t *ext,
+                                        wchar_t *out, size_t cap) {
+    if (!out || cap == 0) return;
+    out[0] = L'\0';
+
+    const wchar_t *e = (ext && ext[0]) ? ext : L"mp4";
+    if (e[0] == L'.') e++;
+    if (!e[0]) e = L"mp4";
+
+    size_t ext_len = wcslen(e) + 1; /* '.' + ext */
+    size_t stem_cap = 141;          /* cap stem at 140 chars to stay well within MAX_PATH */
+    if (cap > ext_len && (cap - ext_len) < stem_cap) {
+        stem_cap = cap - ext_len;
+    }
+
+    wchar_t stem[144];
+    clean_filename_stem(title, stem, stem_cap);
+    if (!stem[0]) {
+        clean_filename_stem(fallback_stem, stem, stem_cap);
+    }
+    if (!stem[0]) {
+        ant_wstrcpy(stem, stem_cap, L"video");
+    }
+
+    swprintf(out, cap, L"%ls.%ls", stem, e);
+}
+
 void ant_media_classify_error(const char *stderr_utf8, AntMediaErrorCode *out_code,
                               wchar_t *out_msg, size_t cap) {
     AntMediaErrorCode code = ANT_MERR_UNKNOWN;
@@ -180,7 +264,14 @@ void ant_media_extract_qualities_from_json(const AntJsonVal *root, AntMediaProbe
     json_num_field(root, "duration", &dur);
     out->duration_secs = dur;
 
-    ant_json_get_wstr(root, "title", out->title, 256);
+    if (!ant_json_get_wstr(root, "title", out->title, 256) || !out->title[0]) {
+        ant_json_get_wstr(root, "fulltitle", out->title, 256);
+    }
+    wchar_t vid_id[64] = {0};
+    ant_json_get_wstr(root, "id", vid_id, 64);
+    if (!out->title[0] && vid_id[0]) {
+        ant_wstrcpy(out->title, 256, vid_id);
+    }
     if (!out->site_name[0]) {
         if (!ant_json_get_wstr(root, "extractor_key", out->site_name, 64)) {
             ant_json_get_wstr(root, "extractor", out->site_name, 64);
@@ -281,7 +372,7 @@ void ant_media_extract_qualities_from_json(const AntJsonVal *root, AntMediaProbe
                  side_key, q->short_edge, side_key, q->short_edge);
     }
 
-    if (out->quality_count == 0) {
+    if (out->quality_count == 0 && (!has_audio || out->is_live)) {
         AntProbeQuality *q = &out->qualities[out->quality_count++];
         memset(q, 0, sizeof(*q));
         uint32_t se = format_short_edge(root, NULL);
@@ -302,12 +393,19 @@ void ant_media_extract_qualities_from_json(const AntJsonVal *root, AntMediaProbe
     }
 
     /* Clean suggested filename from title */
-    if (out->title[0]) {
-        wchar_t base[200];
-        ant_wstrcpy(base, 200, out->title);
-        ant_sanitize_filename(base);
-        swprintf(out->suggested_filename, MAX_PATH, L"%ls.mp4", base);
+    const wchar_t *def_ext = L"mp4";
+    if (out->quality_count > 0 && out->qualities[0].audio_only) {
+        def_ext = L"m4a";
+        const char *jext = ant_json_get_str(root, "ext", NULL);
+        if (jext) {
+            if (_stricmp(jext, "mp3") == 0) def_ext = L"mp3";
+            else if (_stricmp(jext, "opus") == 0) def_ext = L"opus";
+            else if (_stricmp(jext, "ogg") == 0) def_ext = L"ogg";
+            else if (_stricmp(jext, "flac") == 0) def_ext = L"flac";
+            else if (_stricmp(jext, "wav") == 0) def_ext = L"wav";
+        }
     }
+    ant_media_build_suggested_filename(out->title, vid_id, def_ext, out->suggested_filename, MAX_PATH);
 }
 
 bool ant_media_extract_entries_from_json(const AntJsonVal *root, const wchar_t *base_url,
@@ -330,7 +428,14 @@ bool ant_media_extract_entries_from_json(const AntJsonVal *root, const wchar_t *
         }
     }
 
-    ant_json_get_wstr(root, "title", out->title, 256);
+    if (!ant_json_get_wstr(root, "title", out->title, 256) || !out->title[0]) {
+        ant_json_get_wstr(root, "fulltitle", out->title, 256);
+    }
+    wchar_t vid_id[64] = {0};
+    ant_json_get_wstr(root, "id", vid_id, 64);
+    if (!out->title[0] && vid_id[0]) {
+        ant_wstrcpy(out->title, 256, vid_id);
+    }
     if (!out->site_name[0]) {
         ant_json_get_wstr(root, "extractor_key", out->site_name, 64);
     }
@@ -454,8 +559,7 @@ static bool probe_hls_impl(const wchar_t *url, volatile LONG *cancel_flag, AntMe
     if (dot && (_wcsicmp(dot, L".m3u8") == 0 || _wcsicmp(dot, L".m3u") == 0)) *dot = L'\0';
     if (!base[0]) ant_wstrcpy(base, MAX_PATH, L"stream");
     ant_wstrcpy(out->title, 256, base);
-    swprintf(out->suggested_filename, MAX_PATH, L"%ls.mp4", base);
-    ant_sanitize_filename(out->suggested_filename);
+    ant_media_build_suggested_filename(base, L"stream", L"mp4", out->suggested_filename, MAX_PATH);
 
     if (hi.is_master && hi.master.variant_count > 0) {
         for (int i = 0; i < hi.master.variant_count && out->quality_count < ANT_PROBE_MAX_QUALITIES; i++) {
@@ -579,8 +683,10 @@ static bool probe_ytdlp_impl(const wchar_t *url, const AntMediaDetectInfo *di,
     if (ant_media_extract_entries_from_json(root, url, out)) {
         out->ok = true;
     } else {
-        out->kind = ANT_PROBE_VIDEO;
-        ant_media_extract_qualities_from_json(root, out);
+        if (out->kind != ANT_PROBE_VIDEO || out->quality_count == 0) {
+            out->kind = ANT_PROBE_VIDEO;
+            ant_media_extract_qualities_from_json(root, out);
+        }
         if (!out->is_live) {
             save_probe_json_cache(url, stdout_buf, stdout_len, out->info_json_path, MAX_PATH);
         }
