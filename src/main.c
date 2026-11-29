@@ -11,14 +11,47 @@
 #include "ui/log_panel.h"
 #include "ui/drop_basket.h"
 #include "util/i18n.h"
+#include "util/url_parser.h"
 #include <ole2.h>
 
+static void parse_gui_cmdline(bool *out_tray_mode, wchar_t *out_url, size_t url_cap) {
+    if (out_tray_mode) *out_tray_mode = false;
+    if (out_url && url_cap > 0) out_url[0] = L'\0';
+
+    int argc = 0;
+    LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) return;
+
+    for (int i = 1; i < argc; i++) {
+        if (_wcsicmp(argv[i], L"--tray") == 0 || _wcsicmp(argv[i], L"--minimized") == 0 ||
+            _wcsicmp(argv[i], L"--background") == 0) {
+            if (out_tray_mode) *out_tray_mode = true;
+        } else if (out_url && !out_url[0] && ant_is_supported_url(argv[i])) {
+            ant_wstrcpy(out_url, url_cap, argv[i]);
+        }
+    }
+
+    LocalFree(argv);
+}
+
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR lpCmdLine, int nCmdShow) {
+    bool tray_mode = false;
+    wchar_t initial_url[ANT_MAX_URL] = {0};
+    parse_gui_cmdline(&tray_mode, initial_url, ANT_MAX_URL);
+
     HANDLE hMutex = CreateMutexW(NULL, TRUE, ANT_BRAND_MUTEX);
     if (hMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
         HWND hExisting = FindWindowW(ANT_MAIN_WND_CLASS, NULL);
         if (hExisting) {
-            PostMessageW(hExisting, WM_APP_SHOW_MAIN, 0, 0);
+            if (initial_url[0]) {
+                COPYDATASTRUCT cds;
+                cds.dwData = ANT_COPYDATA_OPEN_URL;
+                cds.cbData = (DWORD)((wcslen(initial_url) + 1) * sizeof(wchar_t));
+                cds.lpData = initial_url;
+                SendMessageTimeoutW(hExisting, WM_COPYDATA, 0, (LPARAM)&cds, SMTO_ABORTIFHUNG, 3000, NULL);
+            } else if (!tray_mode) {
+                PostMessageW(hExisting, WM_APP_SHOW_MAIN, 0, 0);
+            }
         }
         CloseHandle(hMutex);
         return 0;
@@ -35,7 +68,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR lpCmdLin
     ant_app_init(hInstance);
 
     HWND hwndSplash = NULL;
-    if (g_app.show_splash) {
+    if (!tray_mode && g_app.show_splash) {
         hwndSplash = ant_splash_create(hInstance);
     }
 
@@ -72,10 +105,20 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR lpCmdLin
         ant_splash_close(hwndSplash);
     }
 
-    ShowWindow(hwndMain, nCmdShow);
-    UpdateWindow(hwndMain);
-    if (g_app.basket_visible && g_app.hwndBasket) {
-        ShowWindow(g_app.hwndBasket, SW_SHOWNOACTIVATE);
+    if (!tray_mode) {
+        ShowWindow(hwndMain, nCmdShow);
+        UpdateWindow(hwndMain);
+        if (g_app.basket_visible && g_app.hwndBasket) {
+            ShowWindow(g_app.hwndBasket, SW_SHOWNOACTIVATE);
+        }
+    }
+
+    if (initial_url[0]) {
+        wchar_t *copy = (wchar_t *)malloc((wcslen(initial_url) + 1) * sizeof(wchar_t));
+        if (copy) {
+            wcscpy(copy, initial_url);
+            PostMessageW(hwndMain, WM_APP_BASKET_DROP, 0, (LPARAM)copy);
+        }
     }
 
     /* Global keyboard accelerators: Ctrl+N (New Task), Ctrl+T (Toggle Theme), Ctrl+, (Settings) */

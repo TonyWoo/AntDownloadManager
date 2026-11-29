@@ -16,18 +16,6 @@ typedef struct {
     bool tracking;
 } TaskListState;
 
-static bool task_matches_category(const AntTask *t, AntCategory cat) {
-    if (!t) return false;
-    switch (cat) {
-        case CAT_ALL:         return true;
-        case CAT_DOWNLOADING: return (t->status == TASK_DOWNLOADING || t->status == TASK_PROBING || t->status == TASK_QUEUED);
-        case CAT_PAUSED:      return (t->status == TASK_PAUSED || t->status == TASK_PAUSING);
-        case CAT_COMPLETED:   return (t->status == TASK_COMPLETED);
-        case CAT_ERROR:       return (t->status == TASK_ERROR);
-        default:              return true;
-    }
-}
-
 static void draw_status_icon(HDC hdc, AntTaskStatus st, int cx, int cy, const AntThemeColors *c) {
     float x = (float)cx;
     float y = (float)cy;
@@ -448,13 +436,7 @@ void ant_task_list_sync(HWND hwndList, AntCategory cat) {
     TaskListState *st = (TaskListState *)GetWindowLongPtrW(hwndList, GWLP_USERDATA);
     if (!st) return;
 
-    int n = 0;
-    for (int i = 0; i < g_app.task_count && n < ANT_MAX_TASKS; i++) {
-        if (task_matches_category(g_app.tasks[i], cat)) {
-            ant_task_capture_snapshot(g_app.tasks[i], &st->rows[n++]);
-        }
-    }
-    st->count = n;
+    st->count = ant_tm_snapshot_list(&g_app.tm, cat, st->rows, ANT_MAX_TASKS);
     clamp_scroll(hwndList, st);
     InvalidateRect(hwndList, NULL, FALSE);
 }

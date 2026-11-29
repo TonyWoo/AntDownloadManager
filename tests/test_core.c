@@ -4,11 +4,17 @@
 #include "util/ed2k_link.h"
 #include "util/url_parser.h"
 #include "util/i18n.h"
+#include "util/json.h"
 #include "core/protocol.h"
 #include "core/proto_ed2k.h"
 #include "core/task.h"
 #include "core/storage.h"
 #include "core/engine.h"
+#include "core/task_manager.h"
+#include "core/rpc_service.h"
+#include "core/ipc_pipe.h"
+#include "cli/cli_backend.h"
+#include "cli/mcp_server.h"
 
 static int g_pass = 0;
 static int g_fail = 0;
@@ -455,6 +461,625 @@ static void test_ed2k_peer_pool_and_coverage(void) {
                 "frame clamped accurately to dynamically stolen segment live_end");
 }
 
+static void test_json(void) {
+    /* 1. Writer -> Parser roundtrip with Chinese UTF-16, escapes, numbers, arrays, nested objects */
+    AntJsonBuf jb;
+    ant_jb_init(&jb, 64);
+    ant_jb_obj_begin(&jb);
+    ant_jb_kv_str(&jb, "ascii", "hello \"world\"\\path\nline2\t\b\f\r");
+    ant_jb_kv_str(&jb, "ctrl", "\x01\x1f");
+    ant_jb_kv_wstr(&jb, "zh", L"网络蚂蚁测试文件.zip");
+    ant_jb_kv_i64(&jb, "neg", -9876543210LL);
+    ant_jb_kv_u64(&jb, "big", 10485760000ULL);
+    ant_jb_kv_dbl(&jb, "rate", 12.5);
+    ant_jb_kv_dbl(&jb, "nan_guard", 0.0 / 0.0);
+    ant_jb_kv_dbl(&jb, "inf_guard", 1.0 / 0.0);
+    ant_jb_kv_bool(&jb, "ok", true);
+    ant_jb_kv_null(&jb, "none");
+    ant_jb_key(&jb, "arr");
+    ant_jb_arr_begin(&jb);
+    ant_jb_i64(&jb, 1);
+    ant_jb_str(&jb, "two");
+    ant_jb_bool(&jb, false);
+    ant_jb_arr_end(&jb);
+    ant_jb_obj_end(&jb);
+
+    size_t jlen = 0;
+    char *json = ant_jb_detach(&jb, &jlen);
+    ASSERT_TRUE(json != NULL && jlen > 20, "JSON writer produces valid string");
+
+    char err[128] = {0};
+    AntJsonVal *root = ant_json_parse(json, jlen, err, sizeof(err));
+    ASSERT_TRUE(root != NULL && root->type == ANT_JSON_OBJECT, "JSON parser parses written object");
+    ASSERT_TRUE(strcmp(ant_json_get_str(root, "ascii", ""), "hello \"world\"\\path\nline2\t\b\f\r") == 0,
+                "JSON unescape quotes/backslash/control escapes");
+    const AntJsonVal *ctrlv = ant_json_obj_get(root, "ctrl");
+    ASSERT_TRUE(ctrlv && ctrlv->type == ANT_JSON_STRING && ctrlv->str_len == 2 &&
+                ctrlv->str[0] == 0x01 && ctrlv->str[1] == 0x1F,
+                "JSON control chars escaped via \\u00xx and decoded losslessly");
+
+    wchar_t wbuf[128] = {0};
+    ASSERT_TRUE(ant_json_get_wstr(root, "zh", wbuf, 128) && wcscmp(wbuf, L"网络蚂蚁测试文件.zip") == 0,
+                "JSON UTF-16 <-> UTF-8 Chinese roundtrip");
+
+    int64_t iv = 0;
+    uint64_t uv = 0;
+    bool bv = false;
+    ASSERT_TRUE(ant_json_get_i64(root, "neg", &iv) && iv == -9876543210LL, "JSON int64 negative");
+    ASSERT_TRUE(!ant_json_get_u64(root, "neg", &uv), "JSON get_u64 rejects negative integer");
+    ASSERT_TRUE(ant_json_get_u64(root, "big", &uv) && uv == 10485760000ULL, "JSON uint64 large");
+    ASSERT_TRUE(ant_json_get_bool(root, "ok", &bv) && bv == true, "JSON bool true");
+    const AntJsonVal *nv = ant_json_obj_get(root, "none");
+    ASSERT_TRUE(nv && nv->type == ANT_JSON_NULL, "JSON null field");
+    const AntJsonVal *av = ant_json_obj_get(root, "arr");
+    ASSERT_TRUE(av && av->type == ANT_JSON_ARRAY && av->count == 3, "JSON array count == 3");
+
+    /* Stringify roundtrip preserves structure */
+    char *s2 = ant_json_stringify(root, NULL);
+    AntJsonVal *r2 = s2 ? ant_json_parse(s2, 0, err, sizeof(err)) : NULL;
+    ASSERT_TRUE(r2 != NULL && ant_json_get_i64(r2, "neg", &iv) && iv == -9876543210LL,
+                "JSON stringify roundtrip");
+    ant_json_free(r2);
+    free(s2);
+    ant_json_free(root);
+    free(json);
+
+    /* 2. Unicode \uXXXX, UTF-16 surrogate pairs, UTF-8 BOM, scientific notation, duplicate keys */
+    const char *uni = "\xEF\xBB\xBF{\"zh\":\"\\u7f51\\u7edc\",\"emoji\":\"\\uD83D\\uDE00\","
+                      "\"sci\":1.5e3,\"dup\":1,\"dup\":2}";
+    AntJsonVal *uroot = ant_json_parse(uni, 0, err, sizeof(err));
+    ASSERT_TRUE(uroot != NULL, "JSON parses UTF-8 BOM + \\uXXXX + surrogate + sci + dup keys");
+    wchar_t zh2[32] = {0};
+    ASSERT_TRUE(ant_json_get_wstr(uroot, "zh", zh2, 32) && wcscmp(zh2, L"网络") == 0, "JSON \\uXXXX BMP Chinese");
+    const char *emoji = ant_json_get_str(uroot, "emoji", "");
+    ASSERT_TRUE((unsigned char)emoji[0] == 0xF0 && (unsigned char)emoji[1] == 0x9F &&
+                (unsigned char)emoji[2] == 0x98 && (unsigned char)emoji[3] == 0x80,
+                "JSON surrogate pair decodes to 4-byte UTF-8");
+    const AntJsonVal *sciv = ant_json_obj_get(uroot, "sci");
+    ASSERT_TRUE(sciv && sciv->type == ANT_JSON_NUMBER && sciv->num > 1499.9 && sciv->num < 1500.1,
+                "JSON scientific notation number");
+    ASSERT_TRUE(ant_json_get_i64(uroot, "dup", &iv) && iv == 2 && uroot->count == 4,
+                "JSON duplicate key replaces previous value without inflating count");
+    ant_json_free(uroot);
+
+    /* 3. Deep nesting limit (> ANT_JSON_MAX_DEPTH) rejected cleanly */
+    char deep[256];
+    memset(deep, '[', 70);
+    memset(deep + 70, ']', 70);
+    deep[140] = '\0';
+    ASSERT_TRUE(ant_json_parse(deep, 140, err, sizeof(err)) == NULL,
+                "JSON rejects nesting deeper than ANT_JSON_MAX_DEPTH");
+
+    /* 4. Malformed JSON rejection cases */
+    ASSERT_TRUE(ant_json_parse("{bad}", 0, err, sizeof(err)) == NULL, "JSON rejects unquoted key");
+    ASSERT_TRUE(ant_json_parse("[1,2,]", 0, err, sizeof(err)) == NULL, "JSON rejects trailing comma");
+    ASSERT_TRUE(ant_json_parse("{\"a\":1} extra", 0, err, sizeof(err)) == NULL, "JSON rejects trailing garbage");
+    ASSERT_TRUE(ant_json_parse("\"raw\nnewline\"", 0, err, sizeof(err)) == NULL, "JSON rejects unescaped control char");
+    ASSERT_TRUE(ant_json_parse("\"\\uD800\"", 0, err, sizeof(err)) == NULL, "JSON rejects unpaired high surrogate");
+    ASSERT_TRUE(ant_json_parse("\"\\uDC00\"", 0, err, sizeof(err)) == NULL, "JSON rejects unexpected low surrogate");
+    ASSERT_TRUE(ant_json_parse("\"\\uD800\\u0041\"", 0, err, sizeof(err)) == NULL, "JSON rejects invalid low surrogate");
+    ASSERT_TRUE(ant_json_parse("", 0, err, sizeof(err)) == NULL, "JSON rejects empty input");
+}
+
+static void test_task_manager_and_rpc(void) {
+    /* 1. Speed limit & category parser comprehensive cases */
+    uint64_t bps = 0;
+    ASSERT_TRUE(ant_rpc_parse_speed_limit("0", &bps) && bps == 0, "speed limit 0");
+    ASSERT_TRUE(ant_rpc_parse_speed_limit("100B", &bps) && bps == 100ULL, "speed limit 100B");
+    ASSERT_TRUE(ant_rpc_parse_speed_limit("500K", &bps) && bps == 500ULL * 1024ULL, "speed limit 500K");
+    ASSERT_TRUE(ant_rpc_parse_speed_limit("2.5MB/s", &bps) && bps == 2621440ULL, "speed limit 2.5MB/s");
+    ASSERT_TRUE(ant_rpc_parse_speed_limit("1G", &bps) && bps == 1024ULL * 1024ULL * 1024ULL, "speed limit 1G");
+    ASSERT_TRUE(!ant_rpc_parse_speed_limit("-50K", &bps), "reject negative speed limit");
+    ASSERT_TRUE(!ant_rpc_parse_speed_limit("500Kxyz", &bps), "reject speed limit trailing garbage");
+    ASSERT_TRUE(!ant_rpc_parse_speed_limit("", &bps), "reject empty speed limit");
+    ASSERT_TRUE(!ant_rpc_parse_speed_limit("invalid", &bps), "reject invalid speed limit");
+
+    AntCategory cat = CAT_ALL;
+    ASSERT_TRUE(ant_rpc_parse_category("", &cat) && cat == CAT_ALL, "empty category -> ALL");
+    ASSERT_TRUE(ant_rpc_parse_category("ACTIVE", &cat) && cat == CAT_DOWNLOADING, "category ACTIVE -> DOWNLOADING");
+    ASSERT_TRUE(ant_rpc_parse_category("paused", &cat) && cat == CAT_PAUSED, "category paused");
+    ASSERT_TRUE(ant_rpc_parse_category("done", &cat) && cat == CAT_COMPLETED, "category done -> COMPLETED");
+    ASSERT_TRUE(ant_rpc_parse_category("failed", &cat) && cat == CAT_ERROR, "category failed -> ERROR");
+    ASSERT_TRUE(!ant_rpc_parse_category("bogus", &cat), "reject invalid category");
+
+    /* 2. TaskManager + RPC dispatch (in-memory, persist_tasks=false so real user settings/tasks are untouched) */
+    AntTaskManager mgr;
+    ASSERT_TRUE(ant_tm_init(&mgr, NULL, false), "AntTaskManager init (ephemeral)");
+
+    /* RPC protocol error handling */
+    int64_t ecode = 0;
+    char *r_badjson = ant_rpc_dispatch(&mgr, "{not json", 0, "unit-test");
+    AntJsonVal *j = ant_json_parse(r_badjson, 0, NULL, 0);
+    ASSERT_TRUE(j && ant_json_get_i64(ant_json_obj_get(j, "error"), "code", &ecode) && ecode == ANT_RPC_ERR_PARSE,
+                "RPC malformed JSON returns -32700");
+    ant_json_free(j); free(r_badjson);
+
+    char *r_arr = ant_rpc_dispatch(&mgr, "[1,2]", 0, "unit-test");
+    j = ant_json_parse(r_arr, 0, NULL, 0);
+    ASSERT_TRUE(j && ant_json_get_i64(ant_json_obj_get(j, "error"), "code", &ecode) && ecode == ANT_RPC_ERR_INVALID_REQ,
+                "RPC non-object root returns -32600");
+    ant_json_free(j); free(r_arr);
+
+    char *r_unk = ant_rpc_dispatch(&mgr, "{\"method\":\"no.such.method\"}", 0, "unit-test");
+    j = ant_json_parse(r_unk, 0, NULL, 0);
+    ASSERT_TRUE(j && ant_json_get_i64(ant_json_obj_get(j, "error"), "code", &ecode) && ecode == ANT_RPC_ERR_METHOD_NOT_FOUND,
+                "RPC unknown method returns -32601");
+    ant_json_free(j); free(r_unk);
+
+    char *r_badp = ant_rpc_dispatch(&mgr, "{\"method\":\"task.list\",\"params\":123}", 0, "unit-test");
+    j = ant_json_parse(r_badp, 0, NULL, 0);
+    ASSERT_TRUE(j && ant_json_get_i64(ant_json_obj_get(j, "error"), "code", &ecode) && ecode == ANT_RPC_ERR_INVALID_PARAMS,
+                "RPC non-object params returns -32602");
+    ant_json_free(j); free(r_badp);
+
+    /* ping */
+    char *r_ping = ant_rpc_dispatch(&mgr, "{\"method\":\"ping\"}", 0, "unit-test");
+    AntJsonVal *jp = ant_json_parse(r_ping, 0, NULL, 0);
+    bool ok = false;
+    ASSERT_TRUE(jp && ant_json_get_bool(jp, "ok", &ok) && ok, "RPC ping ok=true");
+    const AntJsonVal *res = ant_json_obj_get(jp, "result");
+    ASSERT_TRUE(res && strcmp(ant_json_get_str(res, "app", ""), ANT_BRAND_EN_A) == 0, "RPC ping app brand");
+    ant_json_free(jp);
+    free(r_ping);
+
+    /* url.probe on offline eD2k URI + error cases */
+    const char *probe_req =
+        "{\"method\":\"url.probe\",\"params\":{\"url\":"
+        "\"ed2k://|file|demo.mkv|1048576|D9130A8164549FE818874806E1C7014B|/\"}}";
+    char *r_probe = ant_rpc_dispatch(&mgr, probe_req, 0, "unit-test");
+    AntJsonVal *jpr = ant_json_parse(r_probe, 0, NULL, 0);
+    ok = false;
+    ASSERT_TRUE(jpr && ant_json_get_bool(jpr, "ok", &ok) && ok, "RPC url.probe ed2k ok=true");
+    res = ant_json_obj_get(jpr, "result");
+    uint64_t psize = 0;
+    ASSERT_TRUE(res && strcmp(ant_json_get_str(res, "protocol", ""), "eD2k") == 0 &&
+                ant_json_get_u64(res, "total_size", &psize) && psize == 1048576ULL,
+                "RPC url.probe extracts eD2k protocol and exact size");
+    ant_json_free(jpr);
+    free(r_probe);
+
+    char *r_pbad = ant_rpc_dispatch(&mgr, "{\"method\":\"url.probe\",\"params\":{\"url\":\"ftp://x/a\"}}", 0, "unit-test");
+    j = ant_json_parse(r_pbad, 0, NULL, 0);
+    ASSERT_TRUE(j && ant_json_get_i64(ant_json_obj_get(j, "error"), "code", &ecode) && ecode == ANT_RPC_ERR_UNSUPPORTED_URL,
+                "RPC url.probe rejects unsupported protocol");
+    ant_json_free(j); free(r_pbad);
+
+    /* task.add: custom filename, speed limit, path traversal sanitization, threads clamping */
+    const char *add_req =
+        "{\"method\":\"task.add\",\"params\":{\"url\":\"https://example.com/archive.zip\","
+        "\"save_dir\":\".\",\"filename\":\"../../evil:name?.zip\",\"threads\":99,"
+        "\"speed_limit\":\"512K\",\"auto_start\":false}}";
+    char *r_add = ant_rpc_dispatch(&mgr, add_req, 0, "unit-test");
+    AntJsonVal *ja = ant_json_parse(r_add, 0, NULL, 0);
+    ok = false;
+    ASSERT_TRUE(ja && ant_json_get_bool(ja, "ok", &ok) && ok, "RPC task.add ok=true");
+    res = ant_json_obj_get(ja, "result");
+    uint64_t tid = 0, lim = 0;
+    int64_t cfg_thr = 0;
+    const char *san_fn = ant_json_get_str(res, "filename", "");
+    ASSERT_TRUE(res && ant_json_get_u64(res, "id", &tid) && tid == 1, "RPC task.add assigns id=1");
+    ASSERT_TRUE(strchr(san_fn, '/') == NULL && strchr(san_fn, '\\') == NULL && strchr(san_fn, ':') == NULL,
+                "RPC task.add sanitizes path traversal and illegal filename chars");
+    ASSERT_TRUE(ant_json_get_i64(res, "configured_threads", &cfg_thr) && cfg_thr == ANT_MAX_THREADS,
+                "RPC task.add clamps threads > 16 to ANT_MAX_THREADS");
+    ASSERT_TRUE(ant_json_get_u64(res, "speed_limit_bps", &lim) && lim == 512ULL * 1024ULL, "RPC task.add speed_limit");
+    ant_json_free(ja);
+    free(r_add);
+
+    /* task.add rejects unsupported protocol */
+    char *r_bad = ant_rpc_dispatch(&mgr, "{\"method\":\"task.add\",\"params\":{\"url\":\"file:///C:/Windows/win.ini\"}}", 0, "unit-test");
+    AntJsonVal *jb_err = ant_json_parse(r_bad, 0, NULL, 0);
+    ok = true;
+    ASSERT_TRUE(jb_err && ant_json_get_bool(jb_err, "ok", &ok) && !ok, "RPC task.add rejects file:// URL");
+    ant_json_free(jb_err);
+    free(r_bad);
+
+    /* task.logs: inject logs for engine (-1), thread 0, thread 1 -> verify filtering & tail limit */
+    EnterCriticalSection(&mgr.lock);
+    AntTask *t1 = mgr.tasks[0];
+    ant_log_add(&t1->log, -1, ANT_LOG_INFO, L"Engine log #1");
+    ant_log_add(&t1->log,  0, ANT_LOG_OK,   L"Thread 0 log #2");
+    ant_log_add(&t1->log,  1, ANT_LOG_WARN, L"Thread 1 log #3");
+    ant_log_add(&t1->log,  0, ANT_LOG_ERR,  L"Thread 0 log #4");
+    LeaveCriticalSection(&mgr.lock);
+    ASSERT_TRUE(ant_tm_task_latest_log_seq(&mgr, 1) >= 4, "task latest log seq >= 4");
+
+    char *r_logs_tail = ant_rpc_dispatch(&mgr, "{\"method\":\"task.logs\",\"params\":{\"task_id\":1,\"limit\":2}}", 0, "unit-test");
+    j = ant_json_parse(r_logs_tail, 0, NULL, 0);
+    const AntJsonVal *larr = ant_json_obj_get(ant_json_obj_get(j, "result"), "logs");
+    ASSERT_TRUE(larr && larr->type == ANT_JSON_ARRAY && larr->count == 2 &&
+                strcmp(ant_json_get_str(larr->items[1], "message", ""), "Thread 0 log #4") == 0,
+                "RPC task.logs respects tail limit=2");
+    ant_json_free(j); free(r_logs_tail);
+
+    char *r_logs_t0 = ant_rpc_dispatch(&mgr, "{\"method\":\"task.logs\",\"params\":{\"task_id\":1,\"thread_index\":0}}", 0, "unit-test");
+    j = ant_json_parse(r_logs_t0, 0, NULL, 0);
+    larr = ant_json_obj_get(ant_json_obj_get(j, "result"), "logs");
+    ASSERT_TRUE(larr && larr->type == ANT_JSON_ARRAY && larr->count == 2,
+                "RPC task.logs thread_index=0 filters to 2 entries");
+    ant_json_free(j); free(r_logs_t0);
+
+    /* task.control: pause, pause_all, unknown action, missing task_id, not_found */
+    char *r_cp = ant_rpc_dispatch(&mgr, "{\"method\":\"task.control\",\"params\":{\"action\":\"pause\",\"task_id\":1}}", 0, "unit-test");
+    j = ant_json_parse(r_cp, 0, NULL, 0);
+    ASSERT_TRUE(j && ant_json_get_bool(j, "ok", &ok) && ok, "RPC task.control pause succeeds");
+    ant_json_free(j); free(r_cp);
+
+    char *r_cpa = ant_rpc_dispatch(&mgr, "{\"method\":\"task.control\",\"params\":{\"action\":\"pause_all\"}}", 0, "unit-test");
+    j = ant_json_parse(r_cpa, 0, NULL, 0);
+    ASSERT_TRUE(j && ant_json_get_bool(j, "ok", &ok) && ok, "RPC task.control pause_all succeeds");
+    ant_json_free(j); free(r_cpa);
+
+    char *r_cbad = ant_rpc_dispatch(&mgr, "{\"method\":\"task.control\",\"params\":{\"action\":\"explode\",\"task_id\":1}}", 0, "unit-test");
+    j = ant_json_parse(r_cbad, 0, NULL, 0);
+    ASSERT_TRUE(j && ant_json_get_i64(ant_json_obj_get(j, "error"), "code", &ecode) && ecode == ANT_RPC_ERR_INVALID_PARAMS,
+                "RPC task.control rejects unknown action");
+    ant_json_free(j); free(r_cbad);
+
+    char *r_cmiss = ant_rpc_dispatch(&mgr, "{\"method\":\"task.control\",\"params\":{\"action\":\"pause\"}}", 0, "unit-test");
+    j = ant_json_parse(r_cmiss, 0, NULL, 0);
+    ASSERT_TRUE(j && ant_json_get_i64(ant_json_obj_get(j, "error"), "code", &ecode) && ecode == ANT_RPC_ERR_INVALID_PARAMS,
+                "RPC task.control single action requires task_id");
+    ant_json_free(j); free(r_cmiss);
+
+    char *r_cnf = ant_rpc_dispatch(&mgr, "{\"method\":\"task.control\",\"params\":{\"action\":\"pause\",\"task_id\":999}}", 0, "unit-test");
+    j = ant_json_parse(r_cnf, 0, NULL, 0);
+    ASSERT_TRUE(j && ant_json_get_i64(ant_json_obj_get(j, "error"), "code", &ecode) && ecode == ANT_RPC_ERR_NOT_FOUND,
+                "RPC task.control returns NOT_FOUND for unknown task_id");
+    ant_json_free(j); free(r_cnf);
+
+    /* stats.get & config.get / config.set (ephemeral -> does NOT overwrite user's settings.ini!) */
+    char *r_stats = ant_rpc_dispatch(&mgr, "{\"method\":\"stats.get\"}", 0, "unit-test");
+    j = ant_json_parse(r_stats, 0, NULL, 0);
+    int64_t tcnt = 0;
+    const AntJsonVal *protos = ant_json_obj_get(ant_json_obj_get(j, "result"), "protocols");
+    ASSERT_TRUE(j && ant_json_get_i64(ant_json_obj_get(j, "result"), "total_count", &tcnt) && tcnt == 1 &&
+                protos && protos->type == ANT_JSON_ARRAY && protos->count >= 2,
+                "RPC stats.get reports 1 task and >= 2 protocols");
+    ant_json_free(j); free(r_stats);
+
+    AntLang saved_lang = ant_i18n_get_lang();
+    char *r_cfgset = ant_rpc_dispatch(&mgr,
+        "{\"method\":\"config.set\",\"params\":{\"threads\":12,\"language\":\"en-US\",\"clipboard_monitor\":false}}",
+        0, "unit-test");
+    j = ant_json_parse(r_cfgset, 0, NULL, 0);
+    bool clip_m = true;
+    ASSERT_TRUE(j && ant_json_get_bool(j, "ok", &ok) && ok &&
+                ant_json_get_i64(ant_json_obj_get(j, "result"), "threads", &cfg_thr) && cfg_thr == 12 &&
+                ant_json_get_bool(ant_json_obj_get(j, "result"), "clipboard_monitor", &clip_m) && !clip_m,
+                "RPC config.set updates ephemeral settings");
+    ant_json_free(j); free(r_cfgset);
+
+    char *r_cfgbad1 = ant_rpc_dispatch(&mgr, "{\"method\":\"config.set\",\"params\":{\"threads\":0}}", 0, "unit-test");
+    j = ant_json_parse(r_cfgbad1, 0, NULL, 0);
+    ASSERT_TRUE(j && ant_json_get_i64(ant_json_obj_get(j, "error"), "code", &ecode) && ecode == ANT_RPC_ERR_INVALID_PARAMS,
+                "RPC config.set rejects threads=0");
+    ant_json_free(j); free(r_cfgbad1);
+
+    char *r_cfgbad2 = ant_rpc_dispatch(&mgr, "{\"method\":\"config.set\",\"params\":{\"language\":\"xx-YY\"}}", 0, "unit-test");
+    j = ant_json_parse(r_cfgbad2, 0, NULL, 0);
+    ASSERT_TRUE(j && ant_json_get_i64(ant_json_obj_get(j, "error"), "code", &ecode) && ecode == ANT_RPC_ERR_INVALID_PARAMS,
+                "RPC config.set rejects unsupported language");
+    ant_json_free(j); free(r_cfgbad2);
+    ant_i18n_set_lang(saved_lang);
+
+    /* task.list & task.get */
+    char *r_list = ant_rpc_dispatch(&mgr, "{\"method\":\"task.list\",\"params\":{\"status\":\"paused\"}}", 0, "unit-test");
+    AntJsonVal *jl = ant_json_parse(r_list, 0, NULL, 0);
+    int64_t cnt = 0;
+    ASSERT_TRUE(jl && ant_json_get_i64(ant_json_obj_get(jl, "result"), "count", &cnt) && cnt == 1,
+                "RPC task.list returns 1 paused task");
+    ant_json_free(jl);
+    free(r_list);
+
+    char *r_get = ant_rpc_dispatch(&mgr, "{\"method\":\"task.get\",\"params\":{\"task_id\":1,\"include_threads\":true,\"include_segments\":true}}", 0, "unit-test");
+    AntJsonVal *jg = ant_json_parse(r_get, 0, NULL, 0);
+    res = ant_json_obj_get(jg, "result");
+    const AntJsonVal *thrs = ant_json_obj_get(res, "threads");
+    const AntJsonVal *segs = ant_json_obj_get(res, "segments");
+    ASSERT_TRUE(thrs && thrs->type == ANT_JSON_ARRAY && thrs->count == ANT_MAX_THREADS, "RPC task.get returns clamped threads");
+    ASSERT_TRUE(segs && segs->type == ANT_JSON_ARRAY, "RPC task.get includes segments array");
+    ant_json_free(jg);
+    free(r_get);
+
+    /* task.remove */
+    char *r_rm = ant_rpc_dispatch(&mgr, "{\"method\":\"task.remove\",\"params\":{\"task_id\":1,\"delete_files\":false}}", 0, "unit-test");
+    AntJsonVal *jrm = ant_json_parse(r_rm, 0, NULL, 0);
+    ok = false;
+    ASSERT_TRUE(jrm && ant_json_get_bool(jrm, "ok", &ok) && ok, "RPC task.remove succeeds");
+    ant_json_free(jrm);
+    free(r_rm);
+
+    /* task.get on removed task -> NOT_FOUND (-32001) */
+    char *r_nf = ant_rpc_dispatch(&mgr, "{\"method\":\"task.get\",\"params\":{\"task_id\":1}}", 0, "unit-test");
+    AntJsonVal *jnf = ant_json_parse(r_nf, 0, NULL, 0);
+    ASSERT_TRUE(jnf && ant_json_get_i64(ant_json_obj_get(jnf, "error"), "code", &ecode) && ecode == ANT_RPC_ERR_NOT_FOUND,
+                "RPC task.get returns ANT_RPC_ERR_NOT_FOUND after remove");
+    ant_json_free(jnf);
+    free(r_nf);
+
+    ant_tm_shutdown(&mgr);
+}
+
+typedef struct {
+    const wchar_t *pipe_name;
+    int            iterations;
+    volatile LONG *ok_count;
+} IpcStressArg;
+
+static unsigned __stdcall ipc_stress_worker(void *param) {
+    IpcStressArg *a = (IpcStressArg *)param;
+    for (int i = 0; i < a->iterations; i++) {
+        char *resp = NULL;
+        size_t rlen = 0;
+        if (ant_ipc_call(a->pipe_name, "{\"method\":\"ping\"}", 0, 5000, &resp, &rlen) == ANT_IPC_OK && resp) {
+            AntJsonVal *j = ant_json_parse(resp, rlen, NULL, 0);
+            bool ok = false;
+            if (j && ant_json_get_bool(j, "ok", &ok) && ok) {
+                InterlockedIncrement(a->ok_count);
+            }
+            ant_json_free(j);
+            free(resp);
+        }
+    }
+    return 0;
+}
+
+static char *test_ipc_echo_or_rpc_handler(void *ctx, const char *req_json, size_t req_len) {
+    /* Special large-frame echo test */
+    if (req_len > 1000 && memcmp(req_json, "ECHO:", 5) == 0) {
+        char *copy = (char *)malloc(req_len + 1);
+        if (copy) {
+            memcpy(copy, req_json, req_len);
+            copy[req_len] = '\0';
+        }
+        return copy;
+    }
+    return ant_rpc_dispatch((AntTaskManager *)ctx, req_json, req_len, "ipc-unit-test");
+}
+
+static void test_ipc_pipe_loopback(void) {
+    /* Default pipe name format check */
+    wchar_t def_pipe[256] = {0};
+    ant_ipc_default_pipe_name(def_pipe, 256);
+    ASSERT_TRUE(wcsncmp(def_pipe, L"\\\\.\\pipe\\", 9) == 0 && wcsstr(def_pipe, ANT_BRAND_EN) != NULL,
+                "default IPC pipe name scoped by brand and session");
+
+    AntTaskManager mgr;
+    ASSERT_TRUE(ant_tm_init(&mgr, NULL, false), "IPC test TaskManager init");
+
+    wchar_t pipe_name[128];
+    swprintf(pipe_name, 128, L"\\\\.\\pipe\\AntGet_TestIPC_%lu", (unsigned long)GetCurrentProcessId());
+
+    AntIpcServer *srv = ant_ipc_server_start(pipe_name, test_ipc_echo_or_rpc_handler, &mgr);
+    ASSERT_TRUE(srv != NULL, "IPC Named Pipe server starts cleanly");
+
+    bool ready = false;
+    for (int i = 0; i < 40; i++) {
+        if (ant_ipc_probe_server(pipe_name, 50)) { ready = true; break; }
+        Sleep(20);
+    }
+    ASSERT_TRUE(ready, "IPC client probes running Named Pipe server");
+
+    /* 1. Ping over Named Pipe */
+    char *resp = NULL;
+    size_t rlen = 0;
+    AntIpcStatus st = ant_ipc_call(pipe_name, "{\"method\":\"ping\"}", 0, 5000, &resp, &rlen);
+    ASSERT_TRUE(st == ANT_IPC_OK && resp != NULL && rlen > 0, "IPC ping succeeds over Named Pipe");
+    if (resp) {
+        AntJsonVal *j = ant_json_parse(resp, rlen, NULL, 0);
+        bool ok = false;
+        ASSERT_TRUE(j && ant_json_get_bool(j, "ok", &ok) && ok, "IPC ping ok=true");
+        ASSERT_TRUE(strcmp(ant_json_get_str(ant_json_obj_get(j, "result"), "mode", ""), "ipc-unit-test") == 0,
+                    "IPC ping mode matches server");
+        ant_json_free(j);
+        free(resp);
+    }
+
+    /* 2. Add & remove task over Named Pipe (Unicode filename roundtrip) */
+    const char *add_req =
+        "{\"method\":\"task.add\",\"params\":{\"url\":\"https://example.com/a.zip\","
+        "\"save_dir\":\".\",\"filename\":\"管道测试.zip\",\"threads\":2,\"auto_start\":false}}";
+    resp = NULL;
+    st = ant_ipc_call(pipe_name, add_req, 0, 5000, &resp, &rlen);
+    ASSERT_TRUE(st == ANT_IPC_OK && resp != NULL, "IPC task.add succeeds");
+    if (resp) {
+        AntJsonVal *j = ant_json_parse(resp, rlen, NULL, 0);
+        wchar_t fn[128] = {0};
+        ASSERT_TRUE(j && ant_json_get_wstr(ant_json_obj_get(j, "result"), "filename", fn, 128) &&
+                    wcscmp(fn, L"管道测试.zip") == 0, "IPC task.add UTF-8 Chinese filename roundtrip");
+        ant_json_free(j);
+        free(resp);
+    }
+
+    resp = NULL;
+    st = ant_ipc_call(pipe_name, "{\"method\":\"task.remove\",\"params\":{\"task_id\":1}}", 0, 5000, &resp, &rlen);
+    ASSERT_TRUE(st == ANT_IPC_OK && resp != NULL, "IPC task.remove succeeds");
+    free(resp);
+
+    /* 3. Large > 64KB multi-chunk frame roundtrip (~100 KB) */
+    size_t big_len = 100 * 1024;
+    char *big_req = (char *)malloc(big_len + 1);
+    ASSERT_TRUE(big_req != NULL, "alloc 100KB IPC frame");
+    if (big_req) {
+        memcpy(big_req, "ECHO:", 5);
+        for (size_t i = 5; i < big_len; i++) big_req[i] = (char)('A' + (i % 26));
+        big_req[big_len] = '\0';
+        resp = NULL;
+        rlen = 0;
+        st = ant_ipc_call(pipe_name, big_req, big_len, 10000, &resp, &rlen);
+        ASSERT_TRUE(st == ANT_IPC_OK && resp != NULL && rlen == big_len && memcmp(resp, big_req, big_len) == 0,
+                    "IPC 100KB multi-chunk frame roundtrip matches byte-for-byte");
+        free(resp);
+        free(big_req);
+    }
+
+    /* 4. Concurrent stress test: 8 threads x 10 requests = 80 parallel Named Pipe calls */
+    HANDLE threads[8] = {0};
+    volatile LONG ok_cnt = 0;
+    IpcStressArg sarg = { pipe_name, 10, &ok_cnt };
+    for (int i = 0; i < 8; i++) {
+        threads[i] = (HANDLE)_beginthreadex(NULL, 0, ipc_stress_worker, &sarg, 0, NULL);
+    }
+    WaitForMultipleObjects(8, threads, TRUE, 15000);
+    for (int i = 0; i < 8; i++) {
+        if (threads[i]) CloseHandle(threads[i]);
+    }
+    ASSERT_TRUE(ok_cnt == 80, "IPC concurrent stress (8 threads x 10 calls = 80/80 succeeded)");
+
+    ant_ipc_server_stop(srv);
+    ant_tm_shutdown(&mgr);
+
+    /* 5. Calling stopped pipe returns UNAVAILABLE */
+    resp = NULL;
+    st = ant_ipc_call(pipe_name, "{\"method\":\"ping\"}", 0, 500, &resp, &rlen);
+    ASSERT_TRUE(st == ANT_IPC_ERR_UNAVAILABLE, "IPC call on stopped pipe returns UNAVAILABLE");
+    free(resp);
+}
+
+static void test_mcp_protocol(void) {
+    /* Pure in-process C unit tests for MCP JSON-RPC 2.0 dispatcher (ephemeral backend) */
+    AntCliBackend backend;
+    char err[128] = {0};
+    ASSERT_TRUE(ant_cli_backend_open(&backend, ANT_CLI_MODE_STANDALONE, false, false, NULL, err, sizeof(err)),
+                "MCP unit test standalone ephemeral backend open");
+
+    bool has_reply = false;
+    volatile LONG cancel = 0;
+
+    /* 1. Blank line & notification -> NO reply */
+    char *r = ant_mcp_dispatch_line(&backend, ANT_CLI_MODE_STANDALONE, false, NULL, &cancel, "   \r\n", 0, &has_reply);
+    ASSERT_TRUE(!has_reply && r == NULL, "MCP ignores blank line without reply");
+
+    r = ant_mcp_dispatch_line(&backend, ANT_CLI_MODE_STANDALONE, false, NULL, &cancel,
+                              "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", 0, &has_reply);
+    ASSERT_TRUE(!has_reply && r == NULL, "MCP notification produces zero reply");
+
+    /* 2. Malformed JSON -> -32700 Parse error, id: null */
+    r = ant_mcp_dispatch_line(&backend, ANT_CLI_MODE_STANDALONE, false, NULL, &cancel, "{broken", 0, &has_reply);
+    ASSERT_TRUE(has_reply && r != NULL, "MCP parse error sends reply");
+    AntJsonVal *j = r ? ant_json_parse(r, 0, NULL, 0) : NULL;
+    int64_t code = 0;
+    ASSERT_TRUE(j && ant_json_obj_get(j, "id")->type == ANT_JSON_NULL &&
+                ant_json_get_i64(ant_json_obj_get(j, "error"), "code", &code) && code == ANT_RPC_ERR_PARSE,
+                "MCP parse error returns code -32700 and id=null");
+    ant_json_free(j); free(r);
+
+    /* 3. initialize protocol version negotiation + string ID preservation */
+    r = ant_mcp_dispatch_line(&backend, ANT_CLI_MODE_STANDALONE, false, NULL, &cancel,
+                              "{\"jsonrpc\":\"2.0\",\"id\":\"init-1\",\"method\":\"initialize\","
+                              "\"params\":{\"protocolVersion\":\"2024-11-05\"}}", 0, &has_reply);
+    j = r ? ant_json_parse(r, 0, NULL, 0) : NULL;
+    ASSERT_TRUE(j && strcmp(ant_json_get_str(j, "id", ""), "init-1") == 0 &&
+                strcmp(ant_json_get_str(ant_json_obj_get(j, "result"), "protocolVersion", ""), "2024-11-05") == 0,
+                "MCP initialize preserves string id and negotiates 2024-11-05");
+    ant_json_free(j); free(r);
+
+    r = ant_mcp_dispatch_line(&backend, ANT_CLI_MODE_STANDALONE, false, NULL, &cancel,
+                              "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"initialize\","
+                              "\"params\":{\"protocolVersion\":\"2099-01-01\"}}", 0, &has_reply);
+    j = r ? ant_json_parse(r, 0, NULL, 0) : NULL;
+    ASSERT_TRUE(j && strcmp(ant_json_get_str(ant_json_obj_get(j, "result"), "protocolVersion", ""), "2025-03-26") == 0,
+                "MCP initialize falls back to 2025-03-26 on unknown future version");
+    ant_json_free(j); free(r);
+
+    /* 4. Unknown method -> -32601; unknown tool -> -32602 */
+    r = ant_mcp_dispatch_line(&backend, ANT_CLI_MODE_STANDALONE, false, NULL, &cancel,
+                              "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"unknown/op\"}", 0, &has_reply);
+    j = r ? ant_json_parse(r, 0, NULL, 0) : NULL;
+    ASSERT_TRUE(j && ant_json_get_i64(ant_json_obj_get(j, "error"), "code", &code) && code == ANT_RPC_ERR_METHOD_NOT_FOUND,
+                "MCP unknown method returns -32601");
+    ant_json_free(j); free(r);
+
+    r = ant_mcp_dispatch_line(&backend, ANT_CLI_MODE_STANDALONE, false, NULL, &cancel,
+                              "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\","
+                              "\"params\":{\"name\":\"no_such_tool\",\"arguments\":{}}}", 0, &has_reply);
+    j = r ? ant_json_parse(r, 0, NULL, 0) : NULL;
+    ASSERT_TRUE(j && ant_json_get_i64(ant_json_obj_get(j, "error"), "code", &code) && code == ANT_RPC_ERR_INVALID_PARAMS,
+                "MCP unknown tool returns -32602");
+    ant_json_free(j); free(r);
+
+    /* 5. tools/list has all 9 tools with valid inputSchema & annotations */
+    r = ant_mcp_dispatch_line(&backend, ANT_CLI_MODE_STANDALONE, false, NULL, &cancel,
+                              "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/list\"}", 0, &has_reply);
+    j = r ? ant_json_parse(r, 0, NULL, 0) : NULL;
+    const AntJsonVal *tools = ant_json_obj_get(ant_json_obj_get(j, "result"), "tools");
+    bool schemas_ok = (tools && tools->type == ANT_JSON_ARRAY && tools->count == 9);
+    if (schemas_ok) {
+        for (size_t i = 0; i < tools->count; i++) {
+            const AntJsonVal *t = tools->items[i];
+            if (!ant_json_obj_get(t, "name") || !ant_json_obj_get(t, "inputSchema") || !ant_json_obj_get(t, "annotations")) {
+                schemas_ok = false;
+            }
+        }
+    }
+    ASSERT_TRUE(schemas_ok, "MCP tools/list exposes 9 tools with inputSchema & annotations");
+    ant_json_free(j); free(r);
+
+    /* 6. tools/call lifecycle (probe eD2k -> add paused -> list -> get -> control -> logs -> stats -> remove) */
+    r = ant_mcp_dispatch_line(&backend, ANT_CLI_MODE_STANDALONE, false, NULL, &cancel,
+                              "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\","
+                              "\"params\":{\"name\":\"antget_add_download\",\"arguments\":"
+                              "{\"url\":\"https://example.com/mcp_unit.zip\",\"save_dir\":\".\","
+                              "\"filename\":\"mcp_unit.zip\",\"threads\":4,\"auto_start\":false}}}",
+                              0, &has_reply);
+    j = r ? ant_json_parse(r, 0, NULL, 0) : NULL;
+    bool is_err = true;
+    ASSERT_TRUE(j && ant_json_get_bool(ant_json_obj_get(j, "result"), "isError", &is_err) && !is_err,
+                "MCP antget_add_download(auto_start=false) succeeds");
+    ant_json_free(j); free(r);
+
+    /* resources/templates/list & resources/read */
+    r = ant_mcp_dispatch_line(&backend, ANT_CLI_MODE_STANDALONE, false, NULL, &cancel,
+                              "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"resources/templates/list\"}", 0, &has_reply);
+    j = r ? ant_json_parse(r, 0, NULL, 0) : NULL;
+    const AntJsonVal *tpls = ant_json_obj_get(ant_json_obj_get(j, "result"), "resourceTemplates");
+    ASSERT_TRUE(tpls && tpls->type == ANT_JSON_ARRAY && tpls->count == 2,
+                "MCP resources/templates/list returns 2 templates");
+    ant_json_free(j); free(r);
+
+    r = ant_mcp_dispatch_line(&backend, ANT_CLI_MODE_STANDALONE, false, NULL, &cancel,
+                              "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"resources/read\","
+                              "\"params\":{\"uri\":\"antget://tasks/1\"}}", 0, &has_reply);
+    j = r ? ant_json_parse(r, 0, NULL, 0) : NULL;
+    const AntJsonVal *contents = ant_json_obj_get(ant_json_obj_get(j, "result"), "contents");
+    ASSERT_TRUE(contents && contents->type == ANT_JSON_ARRAY && contents->count == 1,
+                "MCP resources/read antget://tasks/1 returns JSON content");
+    ant_json_free(j); free(r);
+
+    r = ant_mcp_dispatch_line(&backend, ANT_CLI_MODE_STANDALONE, false, NULL, &cancel,
+                              "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"resources/read\","
+                              "\"params\":{\"uri\":\"antget://tasks/999\"}}", 0, &has_reply);
+    j = r ? ant_json_parse(r, 0, NULL, 0) : NULL;
+    ASSERT_TRUE(j && ant_json_get_i64(ant_json_obj_get(j, "error"), "code", &code) && code == -32002,
+                "MCP resources/read nonexistent task returns -32002");
+    ant_json_free(j); free(r);
+
+    /* Security guardrail via MCP tool call */
+    r = ant_mcp_dispatch_line(&backend, ANT_CLI_MODE_STANDALONE, false, NULL, &cancel,
+                              "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\","
+                              "\"params\":{\"name\":\"antget_add_download\",\"arguments\":{\"url\":\"file:///etc/passwd\"}}}",
+                              0, &has_reply);
+    j = r ? ant_json_parse(r, 0, NULL, 0) : NULL;
+    is_err = false;
+    ASSERT_TRUE(j && ant_json_get_bool(ant_json_obj_get(j, "result"), "isError", &is_err) && is_err,
+                "MCP antget_add_download rejects file:// with isError=true");
+    ant_json_free(j); free(r);
+
+    /* Remove task */
+    r = ant_mcp_dispatch_line(&backend, ANT_CLI_MODE_STANDALONE, false, NULL, &cancel,
+                              "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/call\","
+                              "\"params\":{\"name\":\"antget_remove_task\",\"arguments\":{\"task_id\":1}}}",
+                              0, &has_reply);
+    j = r ? ant_json_parse(r, 0, NULL, 0) : NULL;
+    is_err = true;
+    ASSERT_TRUE(j && ant_json_get_bool(ant_json_obj_get(j, "result"), "isError", &is_err) && !is_err,
+                "MCP antget_remove_task removes task #1");
+    ant_json_free(j); free(r);
+
+    ant_cli_backend_close(&backend);
+}
+
 int main(int argc, char **argv) {
     if (argc >= 4 && strcmp(argv[1], "--download") == 0) {
         int threads = (argc >= 5) ? atoi(argv[4]) : 8;
@@ -470,6 +1095,10 @@ int main(int argc, char **argv) {
     test_segment_init_and_steal();
     test_meta_roundtrip();
     test_i18n();
+    test_json();
+    test_task_manager_and_rpc();
+    test_ipc_pipe_loopback();
+    test_mcp_protocol();
 
     printf("Unit tests finished: %d passed, %d failed\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;

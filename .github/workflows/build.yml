@@ -21,15 +21,21 @@ jobs:
           update: true
           install: mingw-w64-x86_64-gcc mingw-w64-x86_64-make
 
-      - name: Build AntGet.exe
+      - name: Build AntGet.exe and antget-cli.exe
         run: mingw32-make -j2
 
-      - name: Upload artifact
+      - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: AntGet-${{ github.sha }}
-          path: build/AntGet.exe
+          path: |
+            build/AntGet.exe
+            build/antget-cli.exe
           retention-days: 30
 
       - name: Run core unit tests
         run: mingw32-make test
+
+      - name: Run CLI & MCP E2E self-test
+        shell: pwsh
+        run: python tests/cli_mcp_test.py --self-test build/antget-cli.exe

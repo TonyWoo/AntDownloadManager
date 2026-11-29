@@ -281,10 +281,10 @@ static void show_app_popup_menu(HWND hwnd, HWND hwndBtn) {
     HMENU hMenu = CreatePopupMenu();
     if (!hMenu) return;
 
-    AntTask *sel = ant_app_find_task(g_app.selected_task_id);
-    bool has_sel = (sel != NULL);
-    bool running = has_sel && (sel->status == TASK_DOWNLOADING || sel->status == TASK_PROBING || sel->status == TASK_QUEUED);
-    bool done = has_sel && (sel->status == TASK_COMPLETED);
+    AntTaskSnapshot sel_snap;
+    bool has_sel = (g_app.selected_task_id > 0) && ant_tm_snapshot_task(&g_app.tm, g_app.selected_task_id, &sel_snap);
+    bool running = has_sel && (sel_snap.status == TASK_DOWNLOADING || sel_snap.status == TASK_PROBING || sel_snap.status == TASK_QUEUED);
+    bool done = has_sel && (sel_snap.status == TASK_COMPLETED);
 
     AppendMenuW(hMenu, MF_STRING, IDM_FILE_NEW, ant_tr(STR_MENU_NEW_TASK_ACCEL));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
@@ -346,21 +346,10 @@ static void show_app_popup_menu(HWND hwnd, HWND hwndBtn) {
 }
 
 static void update_sidebar_counts(MainWinState *st) {
-    int c_all = g_app.task_count, c_dl = 0, c_pause = 0, c_done = 0, c_err = 0;
-    for (int i = 0; i < g_app.task_count; i++) {
-        AntTask *t = g_app.tasks[i];
-        if (!t) continue;
-        switch (t->status) {
-            case TASK_DOWNLOADING:
-            case TASK_PROBING:
-            case TASK_QUEUED:    c_dl++; break;
-            case TASK_PAUSED:
-            case TASK_PAUSING:   c_pause++; break;
-            case TASK_COMPLETED: c_done++; break;
-            case TASK_ERROR:     c_err++; break;
-        }
-    }
-    ant_sidebar_set_counts(st->hwndSidebar, c_all, c_dl, c_pause, c_done, c_err);
+    AntGlobalStats gs;
+    ant_tm_get_global_stats(&g_app.tm, &gs);
+    ant_sidebar_set_counts(st->hwndSidebar, gs.total_count, gs.downloading_count,
+                           gs.paused_count, gs.completed_count, gs.error_count);
 }
 
 static void switch_detail_tab(HWND hwnd, MainWinState *st, int tab_idx) {
@@ -371,8 +360,7 @@ static void switch_detail_tab(HWND hwnd, MainWinState *st, int tab_idx) {
     ShowWindow(st->hwndSpeedGraph, tab_idx == 2 ? SW_SHOW : SW_HIDE);
     ShowWindow(st->hwndLogPanel,   tab_idx == 3 ? SW_SHOW : SW_HIDE);
 
-    AntTask *sel = ant_app_find_task(g_app.selected_task_id);
-    if (tab_idx == 3) ant_log_panel_refresh(st->hwndLogPanel, sel, true);
+    if (tab_idx == 3) ant_log_panel_refresh(st->hwndLogPanel, g_app.selected_task_id, true);
     InvalidateRect(hwnd, &st->tabbar_rc, FALSE);
 }
 
@@ -586,15 +574,14 @@ static void refresh_all_views(HWND hwnd, MainWinState *st, bool force_log) {
     ant_task_list_sync(st->hwndTaskList, g_app.current_category);
     update_sidebar_counts(st);
 
-    AntTask *sel = ant_app_find_task(g_app.selected_task_id);
-    if (sel) {
-        AntTaskSnapshot snap;
-        ant_task_capture_snapshot(sel, &snap);
+    AntTaskSnapshot snap;
+    bool has_sel = (g_app.selected_task_id > 0) && ant_tm_snapshot_task(&g_app.tm, g_app.selected_task_id, &snap);
+    if (has_sel) {
         ant_block_map_set_snapshot(st->hwndBlockMap, &snap, true);
         ant_thread_view_set_snapshot(st->hwndThreadView, &snap, true);
         ant_speed_graph_set_snapshot(st->hwndSpeedGraph, &snap, true);
         if (st->active_tab == 3 || force_log) {
-            ant_log_panel_refresh(st->hwndLogPanel, sel, force_log);
+            ant_log_panel_refresh(st->hwndLogPanel, snap.id, force_log);
         }
         swprintf(st->sb_text[2], 128, ant_tr(STR_SB_SELECTED_TASK),
                  snap.filename, snap.active_threads, snap.configured_threads,
@@ -604,20 +591,19 @@ static void refresh_all_views(HWND hwnd, MainWinState *st, bool force_log) {
         ant_thread_view_set_snapshot(st->hwndThreadView, NULL, false);
         ant_speed_graph_set_snapshot(st->hwndSpeedGraph, NULL, false);
         if (st->active_tab == 3 || force_log) {
-            ant_log_panel_refresh(st->hwndLogPanel, NULL, force_log);
+            ant_log_panel_refresh(st->hwndLogPanel, 0, force_log);
         }
         ant_wstrcpy(st->sb_text[2], 128, ant_tr(STR_SB_NO_SELECTION));
     }
 
-    double total_bps = 0.0, avg_prog = 0.0;
-    int active_cnt = 0;
-    ant_app_get_global_stats(&total_bps, &active_cnt, &avg_prog);
+    AntGlobalStats gs;
+    ant_tm_get_global_stats(&g_app.tm, &gs);
 
     wchar_t spd[32];
-    ant_format_speed(total_bps, spd, 32);
+    ant_format_speed(gs.total_bps, spd, 32);
     swprintf(st->sb_text[0], 128, ant_tr(STR_SB_GLOBAL_SPEED), spd);
     swprintf(st->sb_text[1], 128, ant_tr(STR_SB_ACTIVE_CLIP),
-             active_cnt, g_app.task_count, g_app.clipboard_monitor ? ant_tr(STR_SB_ON) : ant_tr(STR_SB_OFF));
+             gs.active_count, gs.total_count, g_app.clipboard_monitor ? ant_tr(STR_SB_ON) : ant_tr(STR_SB_OFF));
 
     if ((st->tick_counter % 10) == 0) {
         ULARGE_INTEGER avail = {0};
@@ -626,11 +612,11 @@ static void refresh_all_views(HWND hwnd, MainWinState *st, bool force_log) {
             ant_format_bytes(avail.QuadPart, fs, 32);
             swprintf(st->sb_text[3], 128, ant_tr(STR_SB_DISK_FREE), fs);
         }
-        ant_tray_update_tip(hwnd, total_bps, active_cnt);
+        ant_tray_update_tip(hwnd, gs.total_bps, gs.active_count);
     }
 
     InvalidateRect(hwnd, &st->status_rc, FALSE);
-    ant_basket_update(g_app.hwndBasket, total_bps, active_cnt, avg_prog);
+    ant_basket_update(g_app.hwndBasket, gs.total_bps, gs.active_count, gs.avg_progress);
     st->tick_counter++;
 }
 
@@ -643,10 +629,10 @@ static void open_new_task_flow_ex(HWND hwnd, MainWinState *st, const wchar_t *pr
     st->last_clip_seq = GetClipboardSequenceNumber();
 
     if (accepted) {
-        AntTask *t = ant_app_add_task(p.url, p.save_dir, p.filename,
-                                      p.thread_count, p.speed_limit_bps, p.auto_start);
-        if (t) {
-            g_app.selected_task_id = t->id;
+        uint32_t tid = ant_app_add_task(p.url, p.save_dir, p.filename,
+                                        p.thread_count, p.speed_limit_bps, p.auto_start);
+        if (tid > 0) {
+            g_app.selected_task_id = tid;
             refresh_all_views(hwnd, st, true);
         } else {
             MessageBoxW(hwnd, ant_tr(STR_ERR_MAX_TASKS), ant_tr(STR_ERR_TITLE), MB_ICONERROR);
@@ -708,19 +694,20 @@ static void handle_clipboard_check(HWND hwnd, MainWinState *st) {
     }
 }
 
-static void show_task_context_menu(HWND hwnd, AntTask *t) {
-    if (!t) return;
+static void show_task_context_menu(HWND hwnd, uint32_t task_id) {
+    AntTaskSnapshot snap;
+    if (task_id == 0 || !ant_tm_snapshot_task(&g_app.tm, task_id, &snap)) return;
     HMENU hMenu = CreatePopupMenu();
     if (!hMenu) return;
 
-    bool running = (t->status == TASK_DOWNLOADING || t->status == TASK_PROBING || t->status == TASK_QUEUED);
-    AppendMenuW(hMenu, MF_STRING | (running || t->status == TASK_COMPLETED ? MF_GRAYED : 0),
+    bool running = (snap.status == TASK_DOWNLOADING || snap.status == TASK_PROBING || snap.status == TASK_QUEUED);
+    AppendMenuW(hMenu, MF_STRING | (running || snap.status == TASK_COMPLETED ? MF_GRAYED : 0),
                 IDM_TASK_START, ant_tr(STR_MENU_START_RESUME));
     AppendMenuW(hMenu, MF_STRING | (!running ? MF_GRAYED : 0),
                 IDM_TASK_PAUSE, ant_tr(STR_MENU_PAUSE));
     AppendMenuW(hMenu, MF_STRING, IDM_TASK_RESTART, ant_tr(STR_MENU_RESTART));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hMenu, MF_STRING | (t->status != TASK_COMPLETED ? MF_GRAYED : 0),
+    AppendMenuW(hMenu, MF_STRING | (snap.status != TASK_COMPLETED ? MF_GRAYED : 0),
                 IDM_TASK_OPEN_FILE, ant_tr(STR_MENU_OPEN_FILE));
     AppendMenuW(hMenu, MF_STRING, IDM_TASK_OPEN_DIR, ant_tr(STR_MENU_OPEN_FOLDER));
     AppendMenuW(hMenu, MF_STRING, IDM_TASK_COPY_URL, ant_tr(STR_MENU_COPY_URL));
@@ -796,6 +783,7 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             apply_theme_to_all(hwnd, st);
 
             ant_app_load_saved_tasks(hwnd);
+            ant_app_start_ipc(hwnd);
             refresh_all_views(hwnd, st, true);
 
             /* Snapshot pre-existing clipboard so startup never triggers a stale popup */
@@ -919,16 +907,16 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             }
             return 0;
         case WM_APP_TASK_DBLCLK: {
-            AntTask *sel = ant_app_find_task((uint32_t)wParam);
-            if (sel) {
-                if (sel->status == TASK_COMPLETED) SendMessageW(hwnd, WM_COMMAND, IDM_TASK_OPEN_FILE, 0);
-                else if (sel->status == TASK_DOWNLOADING) SendMessageW(hwnd, WM_COMMAND, IDM_TASK_PAUSE, 0);
+            AntTaskSnapshot snap;
+            if (ant_tm_snapshot_task(&g_app.tm, (uint32_t)wParam, &snap)) {
+                if (snap.status == TASK_COMPLETED) SendMessageW(hwnd, WM_COMMAND, IDM_TASK_OPEN_FILE, 0);
+                else if (snap.status == TASK_DOWNLOADING) SendMessageW(hwnd, WM_COMMAND, IDM_TASK_PAUSE, 0);
                 else SendMessageW(hwnd, WM_COMMAND, IDM_TASK_START, 0);
             }
             return 0;
         }
         case WM_APP_TASK_RCLICK:
-            show_task_context_menu(hwnd, ant_app_find_task((uint32_t)wParam));
+            show_task_context_menu(hwnd, (uint32_t)wParam);
             return 0;
         case WM_APP_TASK_DELETE_KEY:
             SendMessageW(hwnd, WM_COMMAND, IDM_TASK_DELETE, 0);
@@ -949,15 +937,53 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         case WM_APP_TASK_EVENT: {
             if (!st) return 0;
             uint32_t tid = (uint32_t)lParam;
-            AntTask *t = ant_app_find_task(tid);
-            ant_storage_save_task_list(g_app.tasks, g_app.task_count);
-            if (wParam == ANT_EVT_COMPLETED && t) {
-                wchar_t msg_txt[320];
-                swprintf(msg_txt, 320, ant_tr(STR_NOTIFY_DONE_MSG), t->filename);
-                ant_tray_notify(hwnd, ant_tr(STR_NOTIFY_DONE_TITLE), msg_txt, NIIF_INFO);
+            ant_tm_save_tasks(&g_app.tm);
+            if (wParam == ANT_EVT_COMPLETED) {
+                AntTaskSnapshot snap;
+                if (ant_tm_snapshot_task(&g_app.tm, tid, &snap)) {
+                    wchar_t msg_txt[320];
+                    swprintf(msg_txt, 320, ant_tr(STR_NOTIFY_DONE_MSG), snap.filename);
+                    ant_tray_notify(hwnd, ant_tr(STR_NOTIFY_DONE_TITLE), msg_txt, NIIF_INFO);
+                }
             }
             refresh_all_views(hwnd, st, true);
             return 0;
+        }
+        case WM_APP_IPC_SYNC: {
+            if (!st) return 0;
+            uint32_t changed_id = (uint32_t)wParam;
+            ant_app_sync_settings_from_tm();
+            if (g_app.hwndBasket) {
+                ant_basket_set_visible(g_app.hwndBasket, g_app.basket_visible);
+                ant_basket_set_topmost(g_app.hwndBasket, g_app.basket_topmost);
+            }
+            AntTaskSnapshot check_snap;
+            if (g_app.selected_task_id == 0 && changed_id > 0 &&
+                ant_tm_snapshot_task(&g_app.tm, changed_id, &check_snap)) {
+                g_app.selected_task_id = changed_id;
+            } else if (g_app.selected_task_id > 0 &&
+                       !ant_tm_snapshot_task(&g_app.tm, g_app.selected_task_id, &check_snap)) {
+                g_app.selected_task_id = ant_tm_first_task_id(&g_app.tm);
+            }
+            refresh_all_views(hwnd, st, true);
+            return 0;
+        }
+        case WM_COPYDATA: {
+            const COPYDATASTRUCT *cds = (const COPYDATASTRUCT *)lParam;
+            if (st && cds && cds->dwData == ANT_COPYDATA_OPEN_URL && cds->lpData && cds->cbData >= sizeof(wchar_t)) {
+                size_t wlen = cds->cbData / sizeof(wchar_t);
+                wchar_t url[ANT_MAX_URL] = {0};
+                if (wlen >= ANT_MAX_URL) wlen = ANT_MAX_URL - 1;
+                memcpy(url, cds->lpData, wlen * sizeof(wchar_t));
+                url[wlen] = L'\0';
+                ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+                SetForegroundWindow(hwnd);
+                if (ant_is_supported_url(url)) {
+                    open_new_task_flow(hwnd, st, url);
+                }
+                return TRUE;
+            }
+            break;
         }
         case WM_APP_TRAY_ICON:
             if (lParam == WM_LBUTTONDBLCLK) {
@@ -984,7 +1010,9 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         case WM_COMMAND: {
             if (!st) break;
             int id = LOWORD(wParam);
-            AntTask *sel = ant_app_find_task(g_app.selected_task_id);
+            uint32_t sel_id = g_app.selected_task_id;
+            AntTaskSnapshot sel_snap;
+            bool has_sel = (sel_id > 0) && ant_tm_snapshot_task(&g_app.tm, sel_id, &sel_snap);
             switch (id) {
                 case IDM_FILE_NEW:
                     open_new_task_flow(hwnd, st, NULL);
@@ -994,32 +1022,20 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                     DestroyWindow(hwnd);
                     break;
                 case IDM_TASK_START:
-                    if (sel) {
-                        ant_engine_start_task(sel);
+                    if (has_sel) {
+                        ant_tm_start_task(&g_app.tm, sel_id);
                         refresh_all_views(hwnd, st, true);
                     }
                     break;
                 case IDM_TASK_PAUSE:
-                    if (sel) {
-                        ant_engine_pause_task(sel);
+                    if (has_sel) {
+                        ant_tm_pause_task(&g_app.tm, sel_id);
                         refresh_all_views(hwnd, st, true);
                     }
                     break;
                 case IDM_TASK_RESTART:
-                    if (sel) {
-                        ant_engine_stop_and_wait(sel);
-                        DeleteFileW(sel->part_path);
-                        DeleteFileW(sel->meta_path);
-                        EnterCriticalSection(&sel->lock);
-                        sel->probed = false;
-                        sel->segment_count = 0;
-                        sel->status = TASK_PAUSED;
-                        for (int i = 0; i < ANT_MAX_THREADS; i++) {
-                            sel->threads[i].total_bytes = 0;
-                            sel->threads[i].segments_completed = 0;
-                        }
-                        LeaveCriticalSection(&sel->lock);
-                        ant_engine_start_task(sel);
+                    if (has_sel) {
+                        ant_tm_restart_task(&g_app.tm, sel_id);
                         refresh_all_views(hwnd, st, true);
                     }
                     break;
@@ -1032,39 +1048,39 @@ static LRESULT CALLBACK main_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                     refresh_all_views(hwnd, st, true);
                     break;
                 case IDM_TASK_DELETE:
-                    if (sel) {
-                        ant_app_remove_task(sel->id, false);
+                    if (has_sel) {
+                        ant_app_remove_task(sel_id, false);
                         refresh_all_views(hwnd, st, true);
                     }
                     break;
                 case IDM_TASK_DELETE_FILE:
-                    if (sel) {
+                    if (has_sel) {
                         wchar_t q[384];
-                        swprintf(q, 384, ant_tr(STR_CONFIRM_DEL_MSG), sel->filename);
+                        swprintf(q, 384, ant_tr(STR_CONFIRM_DEL_MSG), sel_snap.filename);
                         if (MessageBoxW(hwnd, q, ant_tr(STR_CONFIRM_DEL_TITLE), MB_YESNO | MB_ICONQUESTION) == IDYES) {
-                            ant_app_remove_task(sel->id, true);
+                            ant_app_remove_task(sel_id, true);
                             refresh_all_views(hwnd, st, true);
                         }
                     }
                     break;
                 case IDM_TASK_OPEN_DIR:
-                    if (sel) {
-                        if (GetFileAttributesW(sel->full_path) != INVALID_FILE_ATTRIBUTES) {
+                    if (has_sel) {
+                        if (GetFileAttributesW(sel_snap.full_path) != INVALID_FILE_ATTRIBUTES) {
                             wchar_t arg[MAX_PATH + 32];
-                            swprintf(arg, MAX_PATH + 32, L"/select,\"%ls\"", sel->full_path);
+                            swprintf(arg, MAX_PATH + 32, L"/select,\"%ls\"", sel_snap.full_path);
                             ShellExecuteW(hwnd, L"open", L"explorer.exe", arg, NULL, SW_SHOWNORMAL);
                         } else {
-                            ShellExecuteW(hwnd, L"open", sel->save_dir, NULL, NULL, SW_SHOWNORMAL);
+                            ShellExecuteW(hwnd, L"open", sel_snap.save_dir, NULL, NULL, SW_SHOWNORMAL);
                         }
                     }
                     break;
                 case IDM_TASK_OPEN_FILE:
-                    if (sel && sel->status == TASK_COMPLETED) {
-                        ShellExecuteW(hwnd, L"open", sel->full_path, NULL, NULL, SW_SHOWNORMAL);
+                    if (has_sel && sel_snap.status == TASK_COMPLETED) {
+                        ShellExecuteW(hwnd, L"open", sel_snap.full_path, NULL, NULL, SW_SHOWNORMAL);
                     }
                     break;
                 case IDM_TASK_COPY_URL:
-                    if (sel) copy_text_to_clipboard(hwnd, st, sel->url);
+                    if (has_sel) copy_text_to_clipboard(hwnd, st, sel_snap.url);
                     break;
                 case IDM_VIEW_THEME_LIGHT:
                     ant_theme_set_mode(THEME_LIGHT);

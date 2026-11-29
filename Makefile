@@ -1,5 +1,6 @@
 # Makefile for MinGW-w64 GCC (MSYS2 / standalone MinGW-w64)
 APP_NAME := AntGet
+CLI_NAME := antget-cli
 CC       ?= gcc
 WINDRES  ?= windres
 
@@ -7,8 +8,10 @@ CFLAGS  := -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter \
            -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0601 \
            -finput-charset=UTF-8 -Isrc -Ires
 
-LDFLAGS := -mwindows -municode -static-libgcc
-LIBS    := -lwinhttp -lws2_32 -lcomctl32 -lcomdlg32 -lshell32 -lole32 -luuid -lgdi32 -lgdiplus -luser32 -ladvapi32 -lshlwapi
+LDFLAGS     := -mwindows -municode -static-libgcc
+CLI_LDFLAGS := -municode -static-libgcc
+LIBS        := -lwinhttp -lws2_32 -lcomctl32 -lcomdlg32 -lshell32 -lole32 -luuid -lgdi32 -lgdiplus -luser32 -ladvapi32 -lshlwapi
+CORE_LIBS   := -lwinhttp -lws2_32 -lshlwapi -lshell32 -ladvapi32 -luser32
 
 CORE_SRCS := \
 	src/util/crc32.c \
@@ -17,6 +20,7 @@ CORE_SRCS := \
 	src/util/url_parser.c \
 	src/util/ring_log.c \
 	src/util/i18n.c \
+	src/util/json.c \
 	src/core/speed_meter.c \
 	src/core/task.c \
 	src/core/storage.c \
@@ -24,7 +28,10 @@ CORE_SRCS := \
 	src/core/http_client.c \
 	src/core/proto_http.c \
 	src/core/proto_ed2k.c \
-	src/core/engine.c
+	src/core/engine.c \
+	src/core/task_manager.c \
+	src/core/rpc_service.c \
+	src/core/ipc_pipe.c
 
 UI_SRCS := \
 	src/main.c \
@@ -45,20 +52,37 @@ UI_SRCS := \
 	src/ui/drop_basket.c \
 	src/ui/main_window.c
 
-SRCS := $(CORE_SRCS) $(UI_SRCS)
-OBJS := $(patsubst %.c,build/%.o,$(SRCS))
-RES_OBJ := build/res/app.o
+CLI_LIB_SRCS := \
+	src/cli/cli_backend.c \
+	src/cli/mcp_server.c
 
-TARGET := build/$(APP_NAME).exe
-TEST_BIN := build/test_core.exe
+CLI_SRCS := \
+	src/cli/cli_main.c \
+	src/cli/cli_cmd.c \
+	$(CLI_LIB_SRCS)
+
+CORE_OBJS    := $(patsubst %.c,build/%.o,$(CORE_SRCS))
+UI_OBJS      := $(patsubst %.c,build/%.o,$(UI_SRCS))
+CLI_LIB_OBJS := $(patsubst %.c,build/%.o,$(CLI_LIB_SRCS))
+CLI_OBJS     := $(patsubst %.c,build/%.o,$(CLI_SRCS))
+RES_OBJ      := build/res/app.o
+CLI_RES_OBJ  := build/res/cli.o
+
+TARGET     := build/$(APP_NAME).exe
+CLI_TARGET := build/$(CLI_NAME).exe
+TEST_BIN   := build/test_core.exe
 
 .PHONY: all clean test
 
-all: $(TARGET)
+all: $(TARGET) $(CLI_TARGET)
 
-$(TARGET): $(OBJS) $(RES_OBJ)
+$(TARGET): $(CORE_OBJS) $(UI_OBJS) $(RES_OBJ)
 	@mkdir -p $(dir $@)
-	$(CC) $(OBJS) $(RES_OBJ) -o $@ $(LDFLAGS) $(LIBS)
+	$(CC) $(CORE_OBJS) $(UI_OBJS) $(RES_OBJ) -o $@ $(LDFLAGS) $(LIBS)
+
+$(CLI_TARGET): $(CORE_OBJS) $(CLI_OBJS) $(CLI_RES_OBJ)
+	@mkdir -p $(dir $@)
+	$(CC) $(CORE_OBJS) $(CLI_OBJS) $(CLI_RES_OBJ) -o $@ $(CLI_LDFLAGS) $(CORE_LIBS)
 
 build/%.o: %.c
 	@mkdir -p $(dir $@)
@@ -68,12 +92,16 @@ $(RES_OBJ): res/app.rc res/resource.h res/app_brand.h res/app.manifest res/ant.i
 	@mkdir -p $(dir $@)
 	$(WINDRES) -Ires -O coff res/app.rc -o $@
 
+$(CLI_RES_OBJ): res/cli.rc res/resource.h res/app_brand.h res/ant.ico
+	@mkdir -p $(dir $@)
+	$(WINDRES) -Ires -O coff res/cli.rc -o $@
+
 test: $(TEST_BIN)
 	./$(TEST_BIN)
 
-$(TEST_BIN): tests/test_core.c $(CORE_SRCS)
+$(TEST_BIN): tests/test_core.c $(CORE_OBJS) $(CLI_LIB_OBJS)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) tests/test_core.c $(CORE_SRCS) -o $@ -static-libgcc -lwinhttp -lws2_32 -lshlwapi -lshell32 -ladvapi32 -luser32
+	$(CC) $(CFLAGS) tests/test_core.c $(CORE_OBJS) $(CLI_LIB_OBJS) -o $@ -static-libgcc $(CORE_LIBS)
 
 clean:
 	rm -rf build

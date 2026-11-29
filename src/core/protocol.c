@@ -91,3 +91,14 @@ const wchar_t *ant_protocol_display_name(AntProtocolId id) {
     const AntProtocolHandler *h = ant_protocol_find_by_id(id);
     return (h && h->display_name) ? h->display_name : L"Unknown";
 }
+
+int ant_protocol_count(void) {
+    ant_protocol_register_builtins();
+    return g_protocol_count;
+}
+
+const AntProtocolHandler *ant_protocol_get_at(int index) {
+    ant_protocol_register_builtins();
+    if (index < 0 || index >= g_protocol_count) return NULL;
+    return g_protocols[index];
+}

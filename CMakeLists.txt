@@ -1,19 +1,19 @@
 cmake_minimum_required(VERSION 3.16)
 set(APP_NAME "AntGet")
+set(CLI_NAME "antget-cli")
 project(${APP_NAME} C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
-set(APP_SOURCES
-    src/main.c
-    src/app.c
+set(CORE_SOURCES
     src/util/crc32.c
     src/util/md4.c
     src/util/ed2k_link.c
     src/util/url_parser.c
     src/util/ring_log.c
     src/util/i18n.c
+    src/util/json.c
     src/core/speed_meter.c
     src/core/task.c
     src/core/storage.c
@@ -22,6 +22,14 @@ set(APP_SOURCES
     src/core/proto_http.c
     src/core/proto_ed2k.c
     src/core/engine.c
+    src/core/task_manager.c
+    src/core/rpc_service.c
+    src/core/ipc_pipe.c
+)
+
+set(UI_SOURCES
+    src/main.c
+    src/app.c
     src/ui/gfx.c
     src/ui/theme.c
     src/ui/sidebar_ctrl.c
@@ -40,10 +48,22 @@ set(APP_SOURCES
     res/app.rc
 )
 
-add_executable(${APP_NAME} WIN32 ${APP_SOURCES})
+set(CLI_LIB_SOURCES
+    src/cli/cli_backend.c
+    src/cli/mcp_server.c
+)
+
+set(CLI_SOURCES
+    src/cli/cli_main.c
+    src/cli/cli_cmd.c
+    ${CLI_LIB_SOURCES}
+    res/cli.rc
+)
+
+# GUI Executable: AntGet.exe
+add_executable(${APP_NAME} WIN32 ${CORE_SOURCES} ${UI_SOURCES})
 target_include_directories(${APP_NAME} PRIVATE src res)
 target_compile_definitions(${APP_NAME} PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0601)
-
 target_link_libraries(${APP_NAME} PRIVATE
     winhttp
     ws2_32
@@ -58,7 +78,6 @@ target_link_libraries(${APP_NAME} PRIVATE
     advapi32
     shlwapi
 )
-
 if(MSVC)
     target_compile_options(${APP_NAME} PRIVATE /W4 /utf-8 /D_CRT_SECURE_NO_WARNINGS)
 elseif(MINGW)
@@ -66,24 +85,20 @@ elseif(MINGW)
     target_link_options(${APP_NAME} PRIVATE -municode -static-libgcc)
 endif()
 
-# Unit test executable for core logic
-add_executable(test_core
-    tests/test_core.c
-    src/util/crc32.c
-    src/util/md4.c
-    src/util/ed2k_link.c
-    src/util/url_parser.c
-    src/util/ring_log.c
-    src/util/i18n.c
-    src/core/speed_meter.c
-    src/core/task.c
-    src/core/storage.c
-    src/core/protocol.c
-    src/core/http_client.c
-    src/core/proto_http.c
-    src/core/proto_ed2k.c
-    src/core/engine.c
-)
+# CLI + MCP Executable: antget-cli.exe
+add_executable(${CLI_NAME} ${CORE_SOURCES} ${CLI_SOURCES})
+target_include_directories(${CLI_NAME} PRIVATE src res)
+target_compile_definitions(${CLI_NAME} PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0601)
+target_link_libraries(${CLI_NAME} PRIVATE winhttp ws2_32 shlwapi shell32 advapi32 user32)
+if(MSVC)
+    target_compile_options(${CLI_NAME} PRIVATE /W4 /utf-8 /D_CRT_SECURE_NO_WARNINGS)
+elseif(MINGW)
+    target_compile_options(${CLI_NAME} PRIVATE -Wall -Wextra -Wno-unused-parameter -finput-charset=UTF-8 -municode)
+    target_link_options(${CLI_NAME} PRIVATE -municode -static-libgcc)
+endif()
+
+# Unit test executable for core + MCP logic
+add_executable(test_core tests/test_core.c ${CORE_SOURCES} ${CLI_LIB_SOURCES})
 target_include_directories(test_core PRIVATE src res)
 target_compile_definitions(test_core PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0601)
 target_link_libraries(test_core PRIVATE winhttp ws2_32 shlwapi shell32 advapi32 user32)

@@ -49,6 +49,10 @@
 #define WM_APP_TRAY_ICON        (WM_APP + 2)
 #define WM_APP_BASKET_DROP      (WM_APP + 3)
 #define WM_APP_SHOW_MAIN        (WM_APP + 4)
+#define WM_APP_IPC_SYNC         (WM_APP + 5)
+
+/* WM_COPYDATA payload identifiers */
+#define ANT_COPYDATA_OPEN_URL   0x414E5431UL
 
 /* Task Event Sub-codes (wParam of WM_APP_TASK_EVENT) */
 #define ANT_EVT_STATE_CHANGED   1

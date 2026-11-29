@@ -1,7 +1,8 @@
 #ifndef ANT_APP_H
 #define ANT_APP_H
 
-#include "core/task.h"
+#include "core/task_manager.h"
+#include "core/ipc_pipe.h"
 
 typedef struct {
     HINSTANCE hInstance;
@@ -14,9 +15,9 @@ typedef struct {
     HFONT hFontSmall;
     HFONT hFontMono;
 
-    AntTask *tasks[ANT_MAX_TASKS];
-    int task_count;
-    uint32_t next_task_id;
+    AntTaskManager tm;
+    AntIpcServer  *ipc_server;
+
     uint32_t selected_task_id;
     AntCategory current_category;
 
@@ -35,13 +36,14 @@ extern AntApp g_app;
 void ant_app_init(HINSTANCE hInst);
 void ant_app_load_settings(void);
 void ant_app_save_settings(void);
+void ant_app_sync_settings_from_tm(void);
 void ant_app_load_saved_tasks(HWND notify_hwnd);
+void ant_app_start_ipc(HWND notify_hwnd);
 void ant_app_shutdown(void);
 
-AntTask *ant_app_add_task(const wchar_t *url, const wchar_t *save_dir,
+uint32_t ant_app_add_task(const wchar_t *url, const wchar_t *save_dir,
                           const wchar_t *filename, int threads,
                           uint64_t speed_limit_bps, bool auto_start);
-AntTask *ant_app_find_task(uint32_t id);
 bool ant_app_remove_task(uint32_t id, bool delete_files);
 void ant_app_start_all(void);
 void ant_app_pause_all(void);

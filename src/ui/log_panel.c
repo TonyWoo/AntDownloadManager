@@ -31,8 +31,12 @@ static void clamp_log_scroll(HWND hwnd, LogPanelState *st) {
     if (st->scroll_y < 0) st->scroll_y = 0;
 }
 
-static void reload_log_entries(HWND hwnd, LogPanelState *st, AntTask *task, bool scroll_bottom) {
-    st->entry_count = task ? ant_log_copy(&task->log, st->entries, ANT_LOG_CAPACITY, st->filter_val) : 0;
+static void reload_log_entries(HWND hwnd, LogPanelState *st, uint32_t task_id, bool scroll_bottom) {
+    int count = 0;
+    if (task_id > 0) {
+        ant_tm_copy_task_logs(&g_app.tm, task_id, st->entries, ANT_LOG_CAPACITY, st->filter_val, &count);
+    }
+    st->entry_count = count;
     if (scroll_bottom) {
         st->scroll_y = st->entry_count * LP_ROW_H;
     }
@@ -223,12 +227,10 @@ static LRESULT CALLBACK log_panel_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 if (LOWORD(wParam) == IDC_LOG_FILTER && HIWORD(wParam) == CBN_SELCHANGE) {
                     int sel = (int)SendMessageW(st->hwndFilter, CB_GETCURSEL, 0, 0);
                     st->filter_val = sel - 2;
-                    reload_log_entries(hwnd, st, ant_app_find_task(g_app.selected_task_id), true);
+                    reload_log_entries(hwnd, st, g_app.selected_task_id, true);
                 } else if (LOWORD(wParam) == IDC_LOG_CLEAR) {
-                    AntTask *t = ant_app_find_task(g_app.selected_task_id);
-                    if (t) {
-                        ant_log_clear(&t->log);
-                        reload_log_entries(hwnd, st, t, true);
+                    if (g_app.selected_task_id > 0 && ant_tm_clear_task_logs(&g_app.tm, g_app.selected_task_id)) {
+                        reload_log_entries(hwnd, st, g_app.selected_task_id, true);
                     }
                 }
             }
@@ -283,15 +285,14 @@ void ant_log_panel_refresh_language(HWND hwnd) {
     InvalidateRect(hwnd, NULL, FALSE);
 }
 
-void ant_log_panel_refresh(HWND hwnd, AntTask *task, bool force) {
+void ant_log_panel_refresh(HWND hwnd, uint32_t task_id, bool force) {
     if (!hwnd) return;
     LogPanelState *st = (LogPanelState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
     if (!st) return;
 
-    uint32_t tid = task ? task->id : 0;
-    uint64_t seq = task ? ant_log_latest_seq(&task->log) : 0;
-    if (!force && tid == st->last_task_id && seq == st->last_seq) return;
-    st->last_task_id = tid;
+    uint64_t seq = (task_id > 0) ? ant_tm_task_latest_log_seq(&g_app.tm, task_id) : 0;
+    if (!force && task_id == st->last_task_id && seq == st->last_seq) return;
+    st->last_task_id = task_id;
     st->last_seq = seq;
-    reload_log_entries(hwnd, st, task, true);
+    reload_log_entries(hwnd, st, task_id, true);
 }

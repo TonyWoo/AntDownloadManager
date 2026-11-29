@@ -72,6 +72,8 @@ const AntProtocolHandler *ant_protocol_find_for_uri(const wchar_t *uri);
 bool ant_protocol_extract_uri_info(const wchar_t *uri, AntUriInfo *out_info);
 bool ant_protocol_is_supported_uri(const wchar_t *uri);
 const wchar_t *ant_protocol_display_name(AntProtocolId id);
+int ant_protocol_count(void);
+const AntProtocolHandler *ant_protocol_get_at(int index);
 
 /* Built-in protocol handlers (new protocols like BT simply add ant_proto_bt_handler()) */
 const AntProtocolHandler *ant_proto_http_handler(void);

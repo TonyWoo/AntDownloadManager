@@ -20,8 +20,9 @@
 
 ## 2. 单源品牌配置、资源文件与 DPI 适配
 
-- **`res/app_brand.h`（品牌单一事实源）**：统一定义 `ANT_BRAND_EN`、`ANT_BRAND_ZH`、`ANT_BRAND_VERSION`、`ANT_BRAND_MUTEX`、`ANT_BRAND_DATA_DIR`、窗口类名及 `VERSIONINFO` 常量，同时被 `src/common.h` 与 `res/app.rc` 包含。改名仅需修改此文件（若同时改 `.exe` 文件名，再同步三端构建脚本顶部的 `APP_NAME` 变量及 `res/app.manifest`）。
-- `res/app.rc`：绑定 `IDI_APP_ICON` (`ant.ico`)、`IDB_APP_LOGO` (`logo.png`)、`RT_MANIFEST` (`app.manifest`) 与 `VS_VERSION_INFO`。
+- **`res/app_brand.h`（品牌单一事实源）**：统一定义 `ANT_BRAND_EN`、`ANT_BRAND_ZH`、`ANT_BRAND_VERSION`、`ANT_BRAND_MUTEX`、`ANT_BRAND_DATA_DIR`、窗口类名及 GUI/CLI `VERSIONINFO` 常量，同时被 `src/common.h`、`res/app.rc` 与 `res/cli.rc` 包含。改名仅需修改此文件（若同时改 `.exe` 文件名，再同步三端构建脚本顶部的 `APP_NAME` / `CLI_NAME` 变量及 `res/app.manifest`）。
+- `res/app.rc`：绑定 GUI 程序的 `IDI_APP_ICON` (`ant.ico`)、`IDB_APP_LOGO` (`logo.png`)、`RT_MANIFEST` (`app.manifest`) 与 `VS_VERSION_INFO`。
+- `res/cli.rc`：绑定 `antget-cli.exe` 的 `IDI_APP_ICON` (`ant.ico`) 与 `VS_VERSION_INFO`（不嵌入 GUI 启动图 `logo.png` 以保持轻量）。
 - `res/app.manifest`：启用 ComCtl32 v6 视觉样式及 `<dpiAware>true</dpiAware>`。
 - **DPI 适配要点**：
   - 图标加载使用 `GetSystemMetrics(SM_CXICON)` / `SM_CXSMICON` 而非硬编码 `32`/`16`。
@@ -41,8 +42,9 @@
 
 ### 标准链接库集合与零依赖复核
 - 主程序 (`AntGet.exe`，由构建脚本顶部 `APP_NAME` 控制)：`-lwinhttp -lws2_32 -lcomctl32 -lcomdlg32 -lshell32 -lole32 -luuid -lgdi32 -lgdiplus -luser32 -ladvapi32 -lshlwapi`（GUI 子系统 `-mwindows -municode -static-libgcc`）。
+- CLI + MCP (`antget-cli.exe`，由构建脚本顶部 `CLI_NAME` 控制)：`-lwinhttp -lws2_32 -lshlwapi -lshell32 -ladvapi32 -luser32`（控制台子系统 `-municode -static-libgcc`）。
 - 单测 (`test_core.exe`)：`-lwinhttp -lws2_32 -lshlwapi -lshell32 -ladvapi32 -luser32`（控制台子系统 `-static-libgcc`）。
-- **零外部依赖核验**：新增系统库后运行 `objdump -p build\AntGet.exe | findstr "DLL Name"`，确认导入表仅包含 Windows 系统内置 DLL（无 `vcruntime*`、`libgcc_s*`、`libwinpthread*`）。
+- **零外部依赖核验**：新增系统库后运行 `objdump -p build\AntGet.exe | findstr "DLL Name"` 与 `objdump -p build\antget-cli.exe | findstr "DLL Name"`，确认导入表仅包含 Windows 系统内置 DLL（无 `vcruntime*`、`libgcc_s*`、`libwinpthread*`）。
 
 ## 4. GitHub Actions CI（`.github/workflows/build.yml`）
 

@@ -31,9 +31,12 @@
 #define ANT_BRAND_MAIN_CLASS      ANT_BRAND_EN L"MainWnd"
 #define ANT_BRAND_SPLASH_CLASS    ANT_BRAND_EN L"SplashWnd"
 
-/* ANSI literals for Win32 VERSIONINFO resource (res/app.rc) */
+/* ANSI literals for Win32 VERSIONINFO resource (res/app.rc & res/cli.rc) */
 #define ANT_BRAND_EN_A            "AntGet"
 #define ANT_BRAND_EXE_A           "AntGet.exe"
 #define ANT_BRAND_DESC_A          "AntGet - High-Speed Multi-threaded Downloader"
+#define ANT_BRAND_CLI_NAME_A      "antget-cli"
+#define ANT_BRAND_CLI_EXE_A       "antget-cli.exe"
+#define ANT_BRAND_CLI_DESC_A      "AntGet CLI & MCP Server"
 
 #endif /* ANT_APP_BRAND_H */

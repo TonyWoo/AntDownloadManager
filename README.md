@@ -18,6 +18,62 @@
   - **实时速度曲线 & 线程日志**：60 秒面积波形图与支持按线程过滤的 HTTP 通信/引擎日志。
   - **悬浮蚂蚁篮（Drop Basket）**：经典可拖动桌面悬浮窗，支持从浏览器直接**拖放链接**快速新建下载，实时显示全局速度与进度。
   - **系统托盘通知**：支持后台下载最小化到托盘与下载完成气泡提醒。
+- **命令行工具（CLI）与 MCP Server（`antget-cli.exe`）**
+  - 纯 C11 零依赖控制台程序，支持直接多线程下载（`download`/`get`，支持 `Ctrl+C` 断点保存）、队列管理（`add`/`list`/`status`/`wait`/`pause`/`resume`/`restart`/`remove`/`logs`/`probe`/`stats`/`config`）、无界面守护进程（`daemon`）与 `--json` 结构化输出。
+  - 通过本机 Named Pipe（仅限当前用户 ACL）自动与运行中的 `AntGet.exe` 实时同步；GUI 未运行时自动以 `--tray` 后台拉起或优雅回退到进程内引擎。
+  - 内置 **MCP (Model Context Protocol) stdio Server**（`antget-cli mcp`），提供 9 个下载管理 Tools 与 4 类只读 Resources，可直接接入 Claude Desktop、Cursor、VS Code、Antigravity 等 AI 客户端。
+
+## CLI 与 MCP 快速上手
+
+```bat
+:: 直接多线程下载（支持 HTTP/HTTPS 与 eD2k）
+build\antget-cli.exe download https://example.com/file.zip -d C:\Downloads -t 8
+
+:: 探测链接元数据（不下载）
+build\antget-cli.exe probe https://example.com/file.zip --json
+
+:: 向运行中的 AntGet GUI 添加任务并等待完成
+build\antget-cli.exe add https://example.com/file.zip --wait
+build\antget-cli.exe list
+```
+
+### 运行模式（独立下载 vs GUI 联动）
+
+`antget-cli.exe` 同时支持**进程内独立下载**与 **Named Pipe 联动 GUI / 守护进程**，默认按命令类型自动选择：
+
+| 命令 | 默认方式 | 具体行为 |
+| :--- | :--- | :--- |
+| `download` / `get` | **独立下载** | 在 `antget-cli.exe` 进程内直接运行多线程引擎，不依赖也不启动 GUI，不改动 GUI 的任务数据库（支持 `Ctrl+C` 保存 `.antmeta` 断点）。 |
+| `probe` | **独立探测** | 进程内直接探测协议、文件名、大小、Range 支持与 eD2k 哈希，不会拉起 GUI。 |
+| `add` / `list` / `status` / `wait` / `pause` / `resume` / `restart` / `remove` / `logs` / `stats` / `config` 与 `mcp` | **优先联动 GUI** | 1. 检测到 `AntGet.exe` 或 `daemon` 已运行 → 通过 Named Pipe 同步到 GUI 后台下载，界面实时可见；<br>2. 未运行时 → 自动静默拉起同目录 `AntGet.exe --tray` 到系统托盘；<br>3. 找不到 `AntGet.exe` 时 → 自动回退到进程内独立引擎。 |
+| `daemon` | **无界面独立后台** | 无需 GUI，由 `antget-cli.exe` 常驻后台托管下载并开放 Named Pipe 供其他 CLI/MCP 连接。 |
+
+**手动强制切换参数**：
+- `--standalone`：任何命令均强制进程内独立执行，绝不连接或拉起 GUI。
+- `--ipc`：强制仅连接已运行的 `AntGet.exe` / `daemon`（包括 `download`），未运行时直接返回退出码 `4`。
+- `--no-auto-launch`：GUI 已运行时走 IPC，未运行时不自动拉起 GUI，直接回退到进程内独立模式。
+
+```bat
+:: 强制以进程内独立模式运行队列命令或 MCP Server
+build\antget-cli.exe --standalone add https://example.com/file.zip --wait
+build\antget-cli.exe mcp --mode standalone
+
+:: 仅连接已运行的 GUI / daemon（不自动拉起）
+build\antget-cli.exe --ipc download https://example.com/file.zip
+build\antget-cli.exe --no-auto-launch list
+```
+
+**MCP 客户端配置示例（Claude Desktop / Cursor / VS Code / Antigravity）**：
+```json
+{
+  "mcpServers": {
+    "antget": {
+      "command": "C:\\Path\\To\\antget-cli.exe",
+      "args": ["mcp"]
+    }
+  }
+}
+```
 
 ## 构建说明
 
@@ -27,7 +83,7 @@
 ```bat
 build.bat
 ```
-产物位于 `build\AntGet.exe` 与 `build\test_core.exe`。
+产物位于 `build\AntGet.exe`、`build\antget-cli.exe` 与 `build\test_core.exe`。
 
 ### 方式 2：Makefile（MSYS2 / MinGW-w64）
 ```bash
@@ -46,4 +102,6 @@ cmake --build build --config Release
 ```bash
 build\test_core.exe
 python tests\range_test_server.py --self-test build\test_core.exe
+python tests\ed2k_test_server.py --self-test build\test_core.exe
+python tests\cli_mcp_test.py --self-test build\antget-cli.exe
 ```
