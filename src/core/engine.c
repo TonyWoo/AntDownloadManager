@@ -154,7 +154,8 @@ bool ant_engine_start_task(AntTask *task) {
     if (!task) return false;
 
     EnterCriticalSection(&task->lock);
-    if (task->status == TASK_DOWNLOADING || task->status == TASK_PROBING || task->status == TASK_PAUSING) {
+    if (task->status == TASK_DOWNLOADING || task->status == TASK_PROBING ||
+        task->status == TASK_PAUSING || task->status == TASK_RECORDING) {
         LeaveCriticalSection(&task->lock);
         return false;
     }
@@ -168,6 +169,7 @@ bool ant_engine_start_task(AntTask *task) {
     }
 
     InterlockedExchange(&task->cancel_flag, 0);
+    InterlockedExchange(&task->stop_save_flag, 0);
     task->status = TASK_QUEUED;
     uintptr_t h = _beginthreadex(NULL, 0, coordinator_thread_proc, task, 0, NULL);
     if (h == 0) {
@@ -186,7 +188,8 @@ void ant_engine_pause_task(AntTask *task) {
 
     AntProtocolId proto = ANT_PROTO_UNKNOWN;
     EnterCriticalSection(&task->lock);
-    if (task->status != TASK_DOWNLOADING && task->status != TASK_PROBING && task->status != TASK_QUEUED) {
+    if (task->status != TASK_DOWNLOADING && task->status != TASK_PROBING &&
+        task->status != TASK_QUEUED && task->status != TASK_RECORDING) {
         LeaveCriticalSection(&task->lock);
         return;
     }
@@ -201,6 +204,27 @@ void ant_engine_pause_task(AntTask *task) {
         handler->abort_task(task);
     }
     post_task_event(task, ANT_EVT_STATE_CHANGED);
+}
+
+bool ant_engine_stop_and_save_task(AntTask *task) {
+    if (!task) return false;
+
+    AntProtocolId proto = ANT_PROTO_UNKNOWN;
+    EnterCriticalSection(&task->lock);
+    if (task->status != TASK_RECORDING && !(task->is_live && task->status == TASK_DOWNLOADING)) {
+        LeaveCriticalSection(&task->lock);
+        return false;
+    }
+    InterlockedExchange(&task->stop_save_flag, 1);
+    proto = task->protocol;
+    LeaveCriticalSection(&task->lock);
+
+    const AntProtocolHandler *handler = ant_protocol_find_by_id(proto);
+    if (handler && handler->stop_and_save) {
+        handler->stop_and_save(task);
+    }
+    post_task_event(task, ANT_EVT_STATE_CHANGED);
+    return true;
 }
 
 void ant_engine_stop_and_wait(AntTask *task) {

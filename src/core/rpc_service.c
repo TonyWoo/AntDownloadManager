@@ -12,6 +12,7 @@ const char *ant_rpc_task_status_str(AntTaskStatus st) {
         case TASK_PAUSED:      return "paused";
         case TASK_COMPLETED:   return "completed";
         case TASK_ERROR:       return "error";
+        case TASK_RECORDING:   return "recording";
         default:               return "unknown";
     }
 }
@@ -55,9 +56,11 @@ const char *ant_rpc_protocol_name(AntProtocolId id) {
     switch (id) {
         case ANT_PROTO_HTTP: return "HTTP";
         case ANT_PROTO_ED2K: return "eD2k";
-        case ANT_PROTO_BT:   return "BitTorrent";
-        case ANT_PROTO_FTP:  return "FTP";
-        default:             return "Unknown";
+        case ANT_PROTO_BT:    return "BitTorrent";
+        case ANT_PROTO_FTP:   return "FTP";
+        case ANT_PROTO_HLS:   return "HLS";
+        case ANT_PROTO_YTDLP: return "MediaSite";
+        default:              return "Unknown";
     }
 }
 

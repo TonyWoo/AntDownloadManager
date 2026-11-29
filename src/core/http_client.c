@@ -3,27 +3,55 @@
 #include "util/i18n.h"
 
 static HINTERNET g_hSession = NULL;
+static AntProxyMode g_proxy_mode = ANT_PROXY_SYSTEM;
+static wchar_t g_proxy_url[256] = {0};
+
+static HINTERNET open_session_with_proxy(AntProxyMode mode, const wchar_t *proxy_url) {
+    HINTERNET h = NULL;
+    if (mode == ANT_PROXY_DIRECT) {
+        h = WinHttpOpen(ANT_USER_AGENT, WINHTTP_ACCESS_TYPE_NO_PROXY,
+                        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    } else if (mode == ANT_PROXY_MANUAL && proxy_url && proxy_url[0]) {
+        /* WinHTTP expects host:port or scheme=host:port; strip leading http:// if present */
+        const wchar_t *p = proxy_url;
+        if (_wcsnicmp(p, L"http://", 7) == 0) p += 7;
+        else if (_wcsnicmp(p, L"https://", 8) == 0) p += 8;
+        h = WinHttpOpen(ANT_USER_AGENT, WINHTTP_ACCESS_TYPE_NAMED_PROXY,
+                        p, L"<local>", 0);
+    } else {
+        h = WinHttpOpen(ANT_USER_AGENT, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+        if (!h) {
+            h = WinHttpOpen(ANT_USER_AGENT, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                            WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+        }
+    }
+    if (!h) return NULL;
+
+    WinHttpSetTimeouts(h, 10000, 15000, 15000, 30000);
+    DWORD redirect = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+    WinHttpSetOption(h, WINHTTP_OPTION_REDIRECT_POLICY, &redirect, sizeof(redirect));
+    return h;
+}
 
 bool ant_http_global_init(void) {
     if (g_hSession) return true;
-    /* Try automatic proxy (Win8.1+), fallback to default proxy (Win7) */
-    g_hSession = WinHttpOpen(ANT_USER_AGENT,
-                             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                             WINHTTP_NO_PROXY_NAME,
-                             WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!g_hSession) {
-        g_hSession = WinHttpOpen(ANT_USER_AGENT,
-                                 WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-                                 WINHTTP_NO_PROXY_NAME,
-                                 WINHTTP_NO_PROXY_BYPASS, 0);
+    g_hSession = open_session_with_proxy(g_proxy_mode, g_proxy_url);
+    return g_hSession != NULL;
+}
+
+void ant_http_set_proxy(AntProxyMode mode, const wchar_t *proxy_url) {
+    g_proxy_mode = mode;
+    if (proxy_url) ant_wstrcpy(g_proxy_url, 256, proxy_url);
+    else g_proxy_url[0] = L'\0';
+    if (g_hSession) {
+        HINTERNET new_h = open_session_with_proxy(g_proxy_mode, g_proxy_url);
+        if (new_h) {
+            HINTERNET old = g_hSession;
+            g_hSession = new_h;
+            WinHttpCloseHandle(old);
+        }
     }
-    if (!g_hSession) return false;
-
-    WinHttpSetTimeouts(g_hSession, 10000, 15000, 15000, 20000);
-
-    DWORD redirect = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
-    WinHttpSetOption(g_hSession, WINHTTP_OPTION_REDIRECT_POLICY, &redirect, sizeof(redirect));
-    return true;
 }
 
 void ant_http_global_shutdown(void) {
@@ -515,4 +543,311 @@ cleanup:
     if (to_close) WinHttpCloseHandle(to_close);
     WinHttpCloseHandle(hConnect);
     return result;
+}
+
+bool ant_http_head_url(const wchar_t *url, volatile LONG *cancel_flag,
+                       AntProbeResult *res, wchar_t *out_content_type, size_t ct_cap) {
+    if (!url || !res) return false;
+    memset(res, 0, sizeof(*res));
+    if (out_content_type && ct_cap > 0) out_content_type[0] = L'\0';
+    ant_wstrcpy(res->final_url, ANT_MAX_URL, url);
+
+    AntParsedUrl parsed;
+    if (!ant_parse_url(url, &parsed)) return false;
+
+    HINTERNET hSession = ant_http_get_session();
+    if (!hSession) return false;
+    HINTERNET hConnect = WinHttpConnect(hSession, parsed.host, parsed.port, 0);
+    if (!hConnect) return false;
+
+    DWORD flags = parsed.is_https ? WINHTTP_FLAG_SECURE : 0;
+    HINTERNET hReq = WinHttpOpenRequest(hConnect, L"HEAD", parsed.path,
+                                        NULL, WINHTTP_NO_REFERER,
+                                        WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+    if (!hReq) {
+        WinHttpCloseHandle(hConnect);
+        return false;
+    }
+
+    if (cancel_flag && InterlockedCompareExchange(cancel_flag, 0, 0) != 0) {
+        WinHttpCloseHandle(hReq);
+        WinHttpCloseHandle(hConnect);
+        return false;
+    }
+
+    BOOL ok = WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+                                 WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+              WinHttpReceiveResponse(hReq, NULL);
+    if (ok) {
+        DWORD status = 0, st_len = sizeof(status);
+        WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                            WINHTTP_HEADER_NAME_BY_INDEX, &status, &st_len, WINHTTP_NO_HEADER_INDEX);
+        res->status_code = status;
+
+        DWORD url_bytes = sizeof(res->final_url);
+        WinHttpQueryOption(hReq, WINHTTP_OPTION_URL, res->final_url, &url_bytes);
+
+        wchar_t hdr[512];
+        if (query_header_wide(hReq, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX, hdr, 512)) {
+            res->content_length = _wcstoui64(hdr, NULL, 10);
+            res->has_content_length = (res->content_length > 0);
+        }
+        if (query_header_wide(hReq, WINHTTP_QUERY_ACCEPT_RANGES, WINHTTP_HEADER_NAME_BY_INDEX, hdr, 512)) {
+            if (_wcsicmp(hdr, L"bytes") == 0) res->supports_range = true;
+        }
+        if (query_header_wide(hReq, WINHTTP_QUERY_CUSTOM, L"Content-Disposition", hdr, 512)) {
+            ant_parse_content_disposition(hdr, res->suggested_filename, MAX_PATH);
+        }
+        if (out_content_type && ct_cap > 0) {
+            query_header_wide(hReq, WINHTTP_QUERY_CONTENT_TYPE, WINHTTP_HEADER_NAME_BY_INDEX,
+                              out_content_type, (DWORD)ct_cap);
+        }
+    }
+
+    WinHttpCloseHandle(hReq);
+    WinHttpCloseHandle(hConnect);
+    return ok && res->status_code >= 200 && res->status_code < 400;
+}
+
+bool ant_http_fetch_buffer(const wchar_t *url,
+                           bool has_range, uint64_t range_offset, uint64_t range_len,
+                           volatile LONG *cancel_flag,
+                           uint8_t **out_buf, size_t *out_len,
+                           DWORD *out_status, wchar_t *out_content_type, size_t ct_cap,
+                           wchar_t *err_out, size_t err_cap) {
+    if (out_buf) *out_buf = NULL;
+    if (out_len) *out_len = 0;
+    if (out_status) *out_status = 0;
+    if (out_content_type && ct_cap > 0) out_content_type[0] = L'\0';
+    if (!url || !out_buf || !out_len) return false;
+
+    AntParsedUrl parsed;
+    if (!ant_parse_url(url, &parsed)) {
+        if (err_out) ant_wstrcpy(err_out, err_cap, ant_tr(STR_HTTP_ERR_URL_PARSE));
+        return false;
+    }
+
+    HINTERNET hSession = ant_http_get_session();
+    if (!hSession) return false;
+    HINTERNET hConnect = WinHttpConnect(hSession, parsed.host, parsed.port, 0);
+    if (!hConnect) {
+        if (err_out) swprintf(err_out, err_cap, ant_tr(STR_HTTP_ERR_CONN_SHORT), GetLastError());
+        return false;
+    }
+
+    DWORD flags = parsed.is_https ? WINHTTP_FLAG_SECURE : 0;
+    HINTERNET hReq = WinHttpOpenRequest(hConnect, L"GET", parsed.path,
+                                        NULL, WINHTTP_NO_REFERER,
+                                        WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+    if (!hReq) {
+        DWORD e = GetLastError();
+        WinHttpCloseHandle(hConnect);
+        if (err_out) swprintf(err_out, err_cap, ant_tr(STR_HTTP_ERR_REQ_SHORT), e);
+        return false;
+    }
+
+    if (has_range && range_len > 0) {
+        wchar_t rhdr[128];
+        swprintf(rhdr, 128, L"Range: bytes=%llu-%llu\r\n",
+                 (unsigned long long)range_offset,
+                 (unsigned long long)(range_offset + range_len - 1));
+        WinHttpAddRequestHeaders(hReq, rhdr, (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD);
+    }
+
+    BOOL ok = WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+                                 WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+              WinHttpReceiveResponse(hReq, NULL);
+    if (!ok) {
+        DWORD e = GetLastError();
+        WinHttpCloseHandle(hReq);
+        WinHttpCloseHandle(hConnect);
+        if (err_out) swprintf(err_out, err_cap, ant_tr(STR_HTTP_ERR_REQ_RESP), e);
+        return false;
+    }
+
+    DWORD status = 0, st_len = sizeof(status);
+    WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                        WINHTTP_HEADER_NAME_BY_INDEX, &status, &st_len, WINHTTP_NO_HEADER_INDEX);
+    if (out_status) *out_status = status;
+    if (out_content_type && ct_cap > 0) {
+        query_header_wide(hReq, WINHTTP_QUERY_CONTENT_TYPE, WINHTTP_HEADER_NAME_BY_INDEX,
+                          out_content_type, (DWORD)ct_cap);
+    }
+
+    if (status < 200 || status >= 300) {
+        WinHttpCloseHandle(hReq);
+        WinHttpCloseHandle(hConnect);
+        if (err_out) swprintf(err_out, err_cap, ant_tr(STR_HTTP_ERR_STATUS), status);
+        return false;
+    }
+
+    size_t cap = 65536;
+    size_t len = 0;
+    uint8_t *buf = (uint8_t *)malloc(cap + 1);
+    if (!buf) {
+        WinHttpCloseHandle(hReq);
+        WinHttpCloseHandle(hConnect);
+        return false;
+    }
+
+    const size_t max_bytes = 64U * 1024U * 1024U; /* 64 MB safety cap */
+    bool success = true;
+    for (;;) {
+        if (cancel_flag && InterlockedCompareExchange(cancel_flag, 0, 0) != 0) {
+            success = false;
+            break;
+        }
+        DWORD avail = 0;
+        if (!WinHttpQueryDataAvailable(hReq, &avail)) {
+            success = false;
+            break;
+        }
+        if (avail == 0) break;
+        if (len + avail > max_bytes) {
+            success = false;
+            break;
+        }
+        if (len + avail + 1 > cap) {
+            size_t nc = cap * 2;
+            while (nc < len + avail + 1) nc *= 2;
+            uint8_t *nb = (uint8_t *)realloc(buf, nc);
+            if (!nb) {
+                success = false;
+                break;
+            }
+            buf = nb;
+            cap = nc;
+        }
+        DWORD read_n = 0;
+        if (!WinHttpReadData(hReq, buf + len, avail, &read_n)) {
+            success = false;
+            break;
+        }
+        if (read_n == 0) break;
+        len += read_n;
+    }
+
+    WinHttpCloseHandle(hReq);
+    WinHttpCloseHandle(hConnect);
+
+    if (!success) {
+        free(buf);
+        return false;
+    }
+    buf[len] = '\0';
+    *out_buf = buf;
+    *out_len = len;
+    return true;
+}
+
+bool ant_http_download_file(const wchar_t *url, const wchar_t *dest_path,
+                            volatile LONG *cancel_flag,
+                            AntHttpProgressCb cb, void *user,
+                            wchar_t *err_out, size_t err_cap) {
+    if (!url || !dest_path) return false;
+    AntParsedUrl parsed;
+    if (!ant_parse_url(url, &parsed)) {
+        if (err_out) ant_wstrcpy(err_out, err_cap, ant_tr(STR_HTTP_ERR_URL_PARSE));
+        return false;
+    }
+
+    HINTERNET hSession = ant_http_get_session();
+    if (!hSession) return false;
+    HINTERNET hConnect = WinHttpConnect(hSession, parsed.host, parsed.port, 0);
+    if (!hConnect) {
+        if (err_out) swprintf(err_out, err_cap, ant_tr(STR_HTTP_ERR_CONN_SHORT), GetLastError());
+        return false;
+    }
+
+    DWORD flags = parsed.is_https ? WINHTTP_FLAG_SECURE : 0;
+    HINTERNET hReq = WinHttpOpenRequest(hConnect, L"GET", parsed.path,
+                                        NULL, WINHTTP_NO_REFERER,
+                                        WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+    if (!hReq) {
+        WinHttpCloseHandle(hConnect);
+        return false;
+    }
+
+    BOOL ok = WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+                                 WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+              WinHttpReceiveResponse(hReq, NULL);
+    if (!ok) {
+        DWORD e = GetLastError();
+        WinHttpCloseHandle(hReq);
+        WinHttpCloseHandle(hConnect);
+        if (err_out) swprintf(err_out, err_cap, ant_tr(STR_HTTP_ERR_REQ_RESP), e);
+        return false;
+    }
+
+    DWORD status = 0, st_len = sizeof(status);
+    WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                        WINHTTP_HEADER_NAME_BY_INDEX, &status, &st_len, WINHTTP_NO_HEADER_INDEX);
+    if (status < 200 || status >= 300) {
+        WinHttpCloseHandle(hReq);
+        WinHttpCloseHandle(hConnect);
+        if (err_out) swprintf(err_out, err_cap, ant_tr(STR_HTTP_ERR_STATUS), status);
+        return false;
+    }
+
+    uint64_t total = 0;
+    wchar_t cl_hdr[64];
+    if (query_header_wide(hReq, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX, cl_hdr, 64)) {
+        total = _wcstoui64(cl_hdr, NULL, 10);
+    }
+
+    wchar_t tmp_path[MAX_PATH + 16];
+    swprintf(tmp_path, MAX_PATH + 16, L"%ls.dl.tmp", dest_path);
+    HANDLE hFile = CreateFileW(tmp_path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                               FILE_ATTRIBUTE_NORMAL, NULL);
+    if (hFile == INVALID_HANDLE_VALUE) {
+        DWORD e = GetLastError();
+        WinHttpCloseHandle(hReq);
+        WinHttpCloseHandle(hConnect);
+        if (err_out) swprintf(err_out, err_cap, ant_tr(STR_HTTP_ERR_DISK_WRITE), e);
+        return false;
+    }
+
+    uint8_t *buf = (uint8_t *)malloc(65536);
+    uint64_t downloaded = 0;
+    bool success = (buf != NULL);
+    while (success) {
+        if (cancel_flag && InterlockedCompareExchange(cancel_flag, 0, 0) != 0) {
+            success = false;
+            if (err_out) ant_wstrcpy(err_out, err_cap, ant_tr(STR_HTTP_ERR_CANCELLED));
+            break;
+        }
+        DWORD read_n = 0;
+        if (!WinHttpReadData(hReq, buf, 65536, &read_n)) {
+            DWORD e = GetLastError();
+            if (err_out) swprintf(err_out, err_cap, ant_tr(STR_HTTP_ERR_READ_INTERRUPTED), e);
+            success = false;
+            break;
+        }
+        if (read_n == 0) break;
+        DWORD written = 0;
+        if (!WriteFile(hFile, buf, read_n, &written, NULL) || written != read_n) {
+            DWORD e = GetLastError();
+            if (err_out) swprintf(err_out, err_cap, ant_tr(STR_HTTP_ERR_DISK_WRITE), e);
+            success = false;
+            break;
+        }
+        downloaded += read_n;
+        if (cb) cb(downloaded, total, user);
+    }
+
+    free(buf);
+    if (success) FlushFileBuffers(hFile);
+    CloseHandle(hFile);
+    WinHttpCloseHandle(hReq);
+    WinHttpCloseHandle(hConnect);
+
+    if (!success) {
+        DeleteFileW(tmp_path);
+        return false;
+    }
+    if (!MoveFileExW(tmp_path, dest_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(tmp_path);
+        return false;
+    }
+    return true;
 }

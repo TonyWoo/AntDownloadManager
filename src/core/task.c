@@ -94,12 +94,18 @@ uint64_t ant_task_calc_downloaded_locked(const AntTask *task) {
     if (task->status == TASK_COMPLETED && task->total_size > 0) {
         return task->total_size;
     }
+    if (task->is_live && task->recorded_bytes > 0 && task->total_size == 0) {
+        return task->recorded_bytes;
+    }
     uint64_t sum = 0;
     for (int i = 0; i < task->segment_count; i++) {
         const AntSegment *s = &task->segments[i];
         if (s->current_offset > s->start_offset) {
             sum += (s->current_offset - s->start_offset);
         }
+    }
+    if (task->recorded_bytes > sum && task->segment_count == 0) {
+        sum = task->recorded_bytes;
     }
     if (task->total_size > 0 && sum > task->total_size) {
         sum = task->total_size;
@@ -127,8 +133,11 @@ void ant_task_capture_snapshot(AntTask *task, AntTaskSnapshot *out) {
     out->active_threads = task->active_threads;
     out->speed_limit_bps = task->speed_limit_bps;
     out->status = task->status;
+    out->is_live = task->is_live;
+    out->record_max_secs = task->record_max_secs;
+    out->recorded_secs = task->recorded_secs;
 
-    out->total_speed_bps = (task->status == TASK_DOWNLOADING)
+    out->total_speed_bps = (task->status == TASK_DOWNLOADING || task->status == TASK_RECORDING)
         ? ant_speed_meter_get_bps(&task->total_speed) : 0.0;
     ant_speed_meter_copy_history(&task->total_speed, out->speed_history,
                                  ANT_SPEED_HISTORY, &out->speed_history_count,
@@ -181,6 +190,7 @@ const wchar_t *ant_task_status_text(AntTaskStatus st) {
         case TASK_PAUSED:      return ant_tr(STR_TASK_ST_PAUSED);
         case TASK_COMPLETED:   return ant_tr(STR_TASK_ST_COMPLETED);
         case TASK_ERROR:       return ant_tr(STR_TASK_ST_ERROR);
+        case TASK_RECORDING:   return ant_tr(STR_TASK_ST_RECORDING);
         default:               return ant_tr(STR_TASK_ST_UNKNOWN);
     }
 }

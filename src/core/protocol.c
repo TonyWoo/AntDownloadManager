@@ -23,11 +23,11 @@ bool ant_protocol_register(const AntProtocolHandler *handler) {
 void ant_protocol_register_builtins(void) {
     if (g_builtins_registered) return;
     g_builtins_registered = true;
-    ant_protocol_register(ant_proto_http_handler());
     ant_protocol_register(ant_proto_ed2k_handler());
-    /* Future protocols (e.g., BitTorrent/Magnet, FTP) register right here:
-     * ant_protocol_register(ant_proto_bt_handler());
-     */
+    ant_protocol_register(ant_proto_hls_handler());
+    ant_protocol_register(ant_proto_ytdlp_handler());
+    ant_protocol_register(ant_proto_http_handler());
+    /* Future protocols register before HTTP fallback */
 }
 
 bool ant_protocol_init_all(void) {

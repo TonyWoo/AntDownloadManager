@@ -4,10 +4,17 @@
 #include "util/sha256.h"
 #include "util/ed2k_link.h"
 #include "util/url_parser.h"
+#include "util/cookie_util.h"
+#include "util/media_detect.h"
+#include "util/m3u8_parser.h"
 #include "util/i18n.h"
 #include "util/json.h"
 #include "core/protocol.h"
 #include "core/proto_ed2k.h"
+#include "core/proto_hls.h"
+#include "core/proto_ytdlp.h"
+#include "core/media_probe.h"
+#include "core/sidecar.h"
 #include "core/task.h"
 #include "core/storage.h"
 #include "core/engine.h"
@@ -53,6 +60,16 @@ static void test_url_parser(void) {
 
     ASSERT_TRUE(ant_parse_content_disposition(L"attachment; filename*=UTF-8''%E8%9A%82%E8%9A%81.bin", cd_fn, MAX_PATH), "RFC 5987 filename*");
     ASSERT_TRUE(wcscmp(cd_fn, L"蚂蚁.bin") == 0, "RFC 5987 UTF-8 filename");
+
+    /* UTF-8 truncation must preserve valid multi-byte characters instead of falling back to CP_ACP */
+    const char *long_utf8 =
+        "ERROR: [youtube] Sign in to confirm you\xE2\x80\x99re not a bot. "
+        "\xE6\xB5\x8B\xE8\xAF\x95\xE6\x88\xAA\xE6\x96\xAD";
+    wchar_t short_w[48];
+    ant_utf8_to_wide(long_utf8, short_w, 48);
+    ASSERT_TRUE(wcschr(short_w, L'\x2019') != NULL && wcsstr(short_w, L"you\x2019re") != NULL,
+                "truncated UTF-8 preserves U+2019 right single quotation mark without mojibake");
+    ASSERT_TRUE(wcslen(short_w) == 47, "truncated UTF-8 fills buffer cleanly and null-terminates");
 
     /* Clipboard URL extraction & downloadable file detection */
     wchar_t clip[ANT_MAX_URL];
@@ -1307,6 +1324,427 @@ static int run_update_cli(const char *api_url_u8, const char *cur_ver_u8, const 
     return (dl.error == ANT_UPD_OK) ? 0 : (20 + (int)dl.error);
 }
 
+static void test_json_and_media_detect(void) {
+    /* 1. JSON parser: nested object, arrays, unicode escapes + surrogate pair, numbers */
+    const char *sample_json =
+        "{\"title\":\"\\u6d4b\\u8bd5 \\uD83D\\uDE80\",\"duration\":125.5,\"is_live\":false,"
+        "\"formats\":[{\"height\":1080,\"width\":1920,\"filesize\":420000000,\"vcodec\":\"avc1\",\"acodec\":\"none\"},"
+        "{\"height\":720,\"tbr\":1500.25}],\"meta\":null}";
+    AntJsonVal *root = ant_json_parse(sample_json, strlen(sample_json), NULL, 0);
+    ASSERT_TRUE(root != NULL && root->type == ANT_JSON_OBJECT, "json parse root object");
+
+    wchar_t wtitle[128];
+    ASSERT_TRUE(ant_json_get_wstr(root, "title", wtitle, 128), "json wide string decode");
+    ASSERT_TRUE(wcsstr(wtitle, L"测试") != NULL, "json unicode \\uXXXX decoded to UTF-16");
+
+    const AntJsonVal *vdur = ant_json_obj_get(root, "duration");
+    ASSERT_TRUE(vdur && vdur->type == ANT_JSON_NUMBER && vdur->num > 125.4 && vdur->num < 125.6, "json float");
+    bool live = true;
+    ASSERT_TRUE(ant_json_get_bool(root, "is_live", &live) && !live, "json bool false");
+    const AntJsonVal *fmts = ant_json_obj_get(root, "formats");
+    ASSERT_TRUE(fmts && fmts->type == ANT_JSON_ARRAY && fmts->count == 2, "json formats array");
+    uint64_t fsz = 0;
+    ASSERT_TRUE(ant_json_get_u64(fmts->items[0], "filesize", &fsz) && fsz == 420000000ULL,
+                "json u64 filesize");
+    ant_json_free(root);
+
+    /* Reject malformed JSON */
+    ASSERT_TRUE(ant_json_parse("{\"a\":1", 6, NULL, 0) == NULL, "json reject unclosed object");
+
+    /* 2. Media detect & URL canonicalization */
+    wchar_t canon[ANT_MAX_URL];
+    ant_media_canonicalize_url(L"https://www.bilibili.com/zh-Hans/video/BV1xx411c7mD?p=2", canon, ANT_MAX_URL);
+    ASSERT_TRUE(wcscmp(canon, L"https://www.bilibili.com/video/BV1xx411c7mD?p=2") == 0,
+                "canonicalize Bilibili locale prefix");
+
+    ant_media_canonicalize_url(
+        L"https://www.youtube.com/redirect?q=https%3A%2F%2Fwww.bilibili.com%2Fvideo%2FBV1xx411c7mD",
+        canon, ANT_MAX_URL);
+    ASSERT_TRUE(wcscmp(canon, L"https://www.bilibili.com/video/BV1xx411c7mD") == 0,
+                "unwrap YouTube redirect");
+
+    AntMediaDetectInfo di;
+    ASSERT_TRUE(ant_media_detect(L"https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL12345", &di),
+                "detect YouTube video with playlist");
+    ASSERT_TRUE(di.kind == ANT_MEDIA_SITE && di.is_youtube && di.has_playlist_ref &&
+                wcsstr(di.playlist_url, L"list=PL12345") != NULL,
+                "extract YouTube playlist ref");
+
+    ASSERT_TRUE(ant_media_detect(L"https://www.bilibili.com/video/BV1xx411c7mD", &di),
+                "detect Bilibili multi-P candidate");
+    ASSERT_TRUE(di.kind == ANT_MEDIA_SITE && di.is_bilibili && di.is_bilibili_multi_p &&
+                wcscmp(di.bilibili_bvid, L"BV1xx411c7mD") == 0,
+                "Bilibili without ?p= flagged as multi-P candidate");
+
+    ASSERT_TRUE(ant_media_detect(L"https://www.bilibili.com/video/BV1xx411c7mD?p=3", &di),
+                "detect Bilibili specific part");
+    ASSERT_TRUE(di.bilibili_part_index == 3 && !di.is_bilibili_multi_p && di.has_playlist_ref,
+                "Bilibili ?p=3 parsed with set ref");
+
+    ASSERT_TRUE(ant_media_detect(L"https://cdn.example.com/live/master.m3u8?token=1", &di) &&
+                di.kind == ANT_MEDIA_HLS, "detect M3U8 HLS");
+    ASSERT_TRUE(ant_media_detect(L"https://cdn.example.com/video.mp4", &di) &&
+                di.kind == ANT_MEDIA_DIRECT, "detect direct mp4");
+
+    const AntProtocolHandler *h_hls = ant_protocol_find_for_uri(L"https://cdn.example.com/live/master.m3u8");
+    ASSERT_TRUE(h_hls && h_hls->id == ANT_PROTO_HLS, "protocol registry routes .m3u8 to HLS plugin");
+}
+
+static void test_m3u8_parser_and_aes(void) {
+    /* 1. Master playlist with vertical video short-edge + separate audio group */
+    const char *master_txt =
+        "#EXTM3U\n"
+        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",NAME=\"Main\",DEFAULT=YES,URI=\"audio/index.m3u8\"\n"
+        "#EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=1080x1920,AUDIO=\"aac\"\n"
+        "hi/video.m3u8\n"
+        "#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=480x854,AUDIO=\"aac\"\n"
+        "lo/video.m3u8\n";
+    AntHlsMaster master;
+    ASSERT_TRUE(ant_hls_is_master(master_txt), "detect master playlist");
+    ASSERT_TRUE(ant_hls_parse_master(master_txt, "https://cdn.example.com/s/master.m3u8", &master),
+                "parse master playlist");
+    ASSERT_TRUE(master.variant_count == 2, "2 variants parsed");
+    ASSERT_TRUE(strcmp(master.variants[0].label, "1080p") == 0 && master.variants[0].short_edge == 1080,
+                "vertical 1080x1920 uses short edge 1080p");
+    ASSERT_TRUE(master.variants[0].has_separate_audio &&
+                strcmp(master.variants[0].audio_uri, "https://cdn.example.com/s/audio/index.m3u8") == 0,
+                "resolved separate audio URI");
+    ant_hls_estimate_variant_sizes(&master, 100.0);
+    ASSERT_TRUE(master.variants[0].est_bytes == 50000000ULL, "estimated bytes = 4Mbps * 100s / 8 = 50MB");
+
+    /* 2. Media playlist with #EXT-X-MAP BYTERANGE and sequential #EXT-X-BYTERANGE */
+    const char *media_txt =
+        "#EXTM3U\n"
+        "#EXT-X-VERSION:7\n"
+        "#EXT-X-TARGETDURATION:8\n"
+        "#EXT-X-MEDIA-SEQUENCE:1\n"
+        "#EXT-X-MAP:URI=\"main.mp4\",BYTERANGE=\"1118@0\"\n"
+        "#EXTINF:7.5,\n"
+        "#EXT-X-BYTERANGE:1000@1118\n"
+        "main.mp4\n"
+        "#EXTINF:8.0,\n"
+        "#EXT-X-BYTERANGE:2000\n"
+        "main.mp4\n"
+        "#EXT-X-ENDLIST\n";
+    AntHlsMedia media;
+    ASSERT_TRUE(ant_hls_parse_media(media_txt, "https://cdn.example.com/v/prog.m3u8", &media),
+                "parse media playlist");
+    ASSERT_TRUE(media.endlist && media.segment_count == 2, "VOD endlist and 2 segments");
+    ASSERT_TRUE(media.init_map.present && media.init_map.has_byterange &&
+                media.init_map.range_len == 1118 && media.init_map.range_offset == 0,
+                "EXT-X-MAP BYTERANGE parsed");
+    ASSERT_TRUE(media.segments[1].has_byterange && media.segments[1].range_len == 2000 &&
+                media.segments[1].range_offset == 2118,
+                "sequential BYTERANGE offset inherited from previous segment");
+    ant_hls_media_free(&media);
+
+    /* 3. Widevine DRM detection */
+    const char *drm_txt =
+        "#EXTM3U\n"
+        "#EXT-X-KEY:METHOD=SAMPLE-AES-CTR,URI=\"data:text/plain;base64,AA==\",KEYFORMAT=\"urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed\"\n"
+        "#EXTINF:4.0,\nseg0.m4s\n#EXT-X-ENDLIST\n";
+    ASSERT_TRUE(ant_hls_parse_media(drm_txt, "https://cdn.example.com/drm.m3u8", &media) && media.has_drm,
+                "Widevine SAMPLE-AES-CTR detected as DRM");
+    ant_hls_media_free(&media);
+
+    /* 4. CNG (bcrypt.dll) AES-128-CBC encrypt/decrypt roundtrip */
+    const uint8_t key[16] = { 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16 };
+    uint8_t iv[16];
+    ant_hls_seq_to_iv(42, iv);
+    ASSERT_TRUE(iv[15] == 42 && iv[0] == 0, "big-endian sequence IV");
+    const char *plain = "AntGet pure-C11 Windows CNG AES-128-CBC HLS segment payload!";
+    uint8_t cipher[128] = {0}, dec[128] = {0};
+    size_t clen = 0, dlen = 0;
+    ASSERT_TRUE(ant_hls_aes128_cbc_encrypt(key, iv, (const uint8_t *)plain, strlen(plain), cipher, sizeof(cipher), &clen),
+                "CNG AES-128-CBC encrypt");
+    ASSERT_TRUE(ant_hls_aes128_cbc_decrypt(key, iv, cipher, clen, dec, &dlen),
+                "CNG AES-128-CBC decrypt");
+    ASSERT_TRUE(dlen == strlen(plain) && memcmp(dec, plain, dlen) == 0,
+                "CNG AES-128-CBC roundtrip exact match");
+}
+
+static int run_hls_probe_cli(const char *url_u8) {
+    ant_engine_init();
+    wchar_t wurl[ANT_MAX_URL];
+    ant_utf8_to_wide(url_u8, wurl, ANT_MAX_URL);
+    AntHlsProbeInfo info;
+    wchar_t err[256] = {0};
+    bool ok = ant_hls_probe_url(wurl, NULL, &info, err, 256);
+    ant_engine_shutdown();
+    if (!ok) {
+        fprintf(stderr, "HLS probe failed: %ls\n", err);
+        return 1;
+    }
+    printf("MASTER=%d VARIANTS=%d LIVE=%d DRM=%d DUR=%.1f TOP=%s:%llu\n",
+           info.is_master ? 1 : 0, info.master.variant_count,
+           info.is_live ? 1 : 0, info.has_drm ? 1 : 0,
+           info.duration_secs,
+           info.master.variant_count > 0 ? info.master.variants[0].label : "direct",
+           (unsigned long long)(info.master.variant_count > 0 ? info.master.variants[0].est_bytes : 0));
+    return 0;
+}
+
+static int run_hls_live_cli(const char *url_u8, const char *out_path_u8, int record_ms) {
+    ant_engine_init();
+    wchar_t wurl[ANT_MAX_URL], wfull[MAX_PATH], wdir[MAX_PATH], wfile[MAX_PATH];
+    ant_utf8_to_wide(url_u8, wurl, ANT_MAX_URL);
+    ant_utf8_to_wide(out_path_u8, wfull, MAX_PATH);
+    ant_wstrcpy(wdir, MAX_PATH, wfull);
+    wchar_t *sl = wcsrchr(wdir, L'\\');
+    if (!sl) sl = wcsrchr(wdir, L'/');
+    if (sl) {
+        ant_wstrcpy(wfile, MAX_PATH, sl + 1);
+        *sl = L'\0';
+    } else {
+        ant_wstrcpy(wdir, MAX_PATH, L".");
+        ant_wstrcpy(wfile, MAX_PATH, wfull);
+    }
+
+    AntTask *t = ant_task_create(1, wurl, wdir, wfile, 4, 0, NULL);
+    t->is_live = true;
+    ant_engine_start_task(t);
+
+    ULONGLONG start = GetTickCount64();
+    bool stopped = false;
+    while (GetTickCount64() - start < 20000) {
+        AntTaskSnapshot snap;
+        ant_task_capture_snapshot(t, &snap);
+        if (!stopped && snap.status == TASK_RECORDING &&
+            (int)(GetTickCount64() - start) >= record_ms && snap.downloaded_bytes > 0) {
+            ant_engine_stop_and_save_task(t);
+            stopped = true;
+        }
+        if (snap.status == TASK_COMPLETED || snap.status == TASK_ERROR) break;
+        Sleep(100);
+    }
+
+    ant_engine_stop_and_wait(t);
+    int rc = (t->status == TASK_COMPLETED) ? 0 : 1;
+    if (rc != 0) fprintf(stderr, "HLS live failed: status=%d err=%ls\n", t->status, t->error_msg);
+    ant_task_destroy(t);
+    ant_engine_shutdown();
+    return rc;
+}
+
+static void test_media_probe_and_ytdlp_parsers(void) {
+    /* 1. Quality aggregation with vertical short-edge + DASH audio addition */
+    const char *yt_json =
+        "{\"title\":\"Vertical Demo\",\"duration\":100.0,\"width\":1080,\"height\":1920,"
+        "\"extractor_key\":\"BiliBili\",\"live_status\":\"not_live\","
+        "\"formats\":["
+        "{\"vcodec\":\"none\",\"acodec\":\"mp4a\",\"abr\":128.0,\"filesize\":2000000},"
+        "{\"vcodec\":\"avc1\",\"acodec\":\"none\",\"width\":1080,\"height\":1920,\"tbr\":4000.0,\"filesize\":50000000},"
+        "{\"vcodec\":\"avc1\",\"acodec\":\"none\",\"width\":720,\"height\":1280,\"tbr\":2000.0,\"filesize_approx\":25000000},"
+        "{\"vcodec\":\"avc1\",\"acodec\":\"mp4a\",\"width\":480,\"height\":854,\"tbr\":1000.0,\"filesize\":12000000}"
+        "]}";
+    AntJsonVal *root = ant_json_parse(yt_json, strlen(yt_json), NULL, 0);
+    ASSERT_TRUE(root != NULL, "parse mock yt-dlp json");
+    AntMediaProbeResult pr;
+    memset(&pr, 0, sizeof(pr));
+    ant_media_extract_qualities_from_json(root, &pr);
+    ASSERT_TRUE(pr.is_vertical, "vertical video detected");
+    ASSERT_TRUE(pr.quality_count == 4, "3 video tiers + 1 audio-only tier");
+    ASSERT_TRUE(wcscmp(pr.qualities[0].label, L"1080p") == 0 && pr.qualities[0].est_bytes == 52000000ULL,
+                "1080p DASH adds best audio size (50MB + 2MB = 52MB)");
+    ASSERT_TRUE(wcscmp(pr.qualities[1].label, L"720p") == 0 && pr.qualities[1].est_bytes == 27000000ULL,
+                "720p DASH adds best audio size (25MB + 2MB = 27MB)");
+    ASSERT_TRUE(wcscmp(pr.qualities[2].label, L"480p") == 0 && pr.qualities[2].est_bytes == 12000000ULL,
+                "480p muxed keeps own filesize (12MB)");
+    ASSERT_TRUE(pr.qualities[3].audio_only && pr.qualities[3].est_bytes == 2000000ULL,
+                "audio-only tier reports 2MB");
+    ASSERT_TRUE(wcsstr(pr.qualities[0].format_selector, L"width<=1080") != NULL,
+                "vertical video format selector uses width<=1080");
+    ant_json_free(root);
+
+    /* 2. Playlist / Bilibili multi-P entries extraction */
+    const char *pl_json =
+        "{\"_type\":\"playlist\",\"title\":\"Course Series\",\"extractor_key\":\"BiliBili\","
+        "\"entries\":["
+        "{\"title\":\"P1 Intro\",\"duration\":300.0,\"webpage_url\":\"https://www.bilibili.com/video/BV1xx?p=1\"},"
+        "{\"title\":\"P2 Deep Dive\",\"duration\":620.0,\"webpage_url\":\"https://www.bilibili.com/video/BV1xx?p=2\"}"
+        "]}";
+    root = ant_json_parse(pl_json, strlen(pl_json), NULL, 0);
+    memset(&pr, 0, sizeof(pr));
+    ASSERT_TRUE(ant_media_extract_entries_from_json(root, L"https://www.bilibili.com/video/BV1xx", &pr),
+                "extract playlist entries");
+    ASSERT_TRUE(pr.kind == ANT_PROBE_PLAYLIST && pr.entry_count == 2, "2 entries extracted");
+    ASSERT_TRUE(wcscmp(pr.entries[1].title, L"P2 Deep Dive") == 0 && pr.entries[1].index == 2,
+                "entry 2 title and index match");
+    ant_media_probe_free(&pr);
+    ant_json_free(root);
+
+    /* 3. Error classification */
+    AntMediaErrorCode ec = ANT_MERR_OK;
+    wchar_t emsg[256];
+    ant_media_classify_error("ERROR: Sign in to confirm you're not a bot", &ec, emsg, 256);
+    ASSERT_TRUE(ec == ANT_MERR_NEED_VERIFY, "classify bot verification error");
+    ant_media_classify_error("ERROR: This video is DRM protected", &ec, emsg, 256);
+    ASSERT_TRUE(ec == ANT_MERR_DRM, "classify DRM error");
+    ant_media_classify_error("ERROR: HTTP Error 429: Too Many Requests", &ec, emsg, 256);
+    ASSERT_TRUE(ec == ANT_MERR_RATE_LIMITED, "classify HTTP 429 error");
+
+    /* 4. yt-dlp progress template & final path parsing */
+    AntYtdlpProgress yp;
+    ASSERT_TRUE(ant_ytdlp_parse_progress_line("ANTP|10485760|52428800|NA|2097152.5|20", &yp),
+                "parse ANTP progress line");
+    ASSERT_TRUE(yp.has_downloaded && yp.downloaded_bytes == 10485760ULL &&
+                yp.has_total && yp.total_bytes == 52428800ULL &&
+                yp.has_speed && yp.speed_bps > 2097152.0 && yp.eta_secs == 20,
+                "ANTP fields accurate");
+    wchar_t fpath[MAX_PATH];
+    ASSERT_TRUE(ant_ytdlp_parse_final_path_line("ANTF|C:\\Downloads\\测试视频.mp4\r\n", fpath, MAX_PATH),
+                "parse ANTF final UTF-8 path");
+    ASSERT_TRUE(wcscmp(fpath, L"C:\\Downloads\\测试视频.mp4") == 0, "ANTF UTF-8 wide path exact");
+
+    /* 5. Protocol registry routes YouTube to YTDLP */
+    const AntProtocolHandler *h_yt = ant_protocol_find_for_uri(L"https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+    ASSERT_TRUE(h_yt && h_yt->id == ANT_PROTO_YTDLP, "protocol registry routes YouTube to YTDLP plugin");
+}
+
+static void test_cookie_util_and_errors(void) {
+    /* 1. Netscape parsing with UTF-8 BOM, #HttpOnly_, session + future + expired cookies */
+    const char *netscape_bom =
+        "\xEF\xBB\xBF# Netscape HTTP Cookie File\r\n"
+        "#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t4102444800\tSID\tabc123\r\n"
+        ".bilibili.com\tTRUE\t/\tFALSE\t0\tSESSDATA\txyz789\r\n"
+        ".x.com\tTRUE\t/\tTRUE\t1000\told_tok\tstale\r\n";
+    AntCookieInspection info;
+    ASSERT_TRUE(ant_cookie_inspect_text(netscape_bom, strlen(netscape_bom), &info),
+                "inspect valid Netscape text with BOM & HttpOnly");
+    ASSERT_TRUE(info.valid && info.format == ANT_COOKIE_FMT_NETSCAPE, "format detected as Netscape");
+    ASSERT_TRUE(info.total_entries == 3 && info.active_entries == 2 && info.expired_entries == 1,
+                "active=2 (session + future), expired=1");
+    ASSERT_TRUE(info.has_youtube && info.has_bilibili && info.has_x,
+                "detected youtube.com, bilibili.com, and x.com");
+
+    /* 2. Cookie-Editor JSON array parsing + conversion to canonical Netscape file */
+    const char *json_cookies =
+        "["
+        "{\"domain\":\".youtube.com\",\"hostOnly\":false,\"httpOnly\":true,\"secure\":true,"
+        "\"path\":\"/\",\"expirationDate\":4102444800.5,\"name\":\"HSID\",\"value\":\"v1\"},"
+        "{\"domain\":\"www.douyin.com\",\"hostOnly\":true,\"httpOnly\":false,\"secure\":false,"
+        "\"path\":\"/\",\"name\":\"ttwid\",\"value\":\"v2\"}"
+        "]";
+    ASSERT_TRUE(ant_cookie_inspect_text(json_cookies, strlen(json_cookies), &info),
+                "inspect Cookie-Editor JSON array");
+    ASSERT_TRUE(info.valid && info.format == ANT_COOKIE_FMT_JSON && info.total_entries == 2,
+                "JSON cookie count == 2");
+    ASSERT_TRUE(info.has_youtube && info.has_douyin, "detected youtube + douyin from JSON");
+
+    /* 3. Invalid inputs rejected */
+    ASSERT_TRUE(!ant_cookie_inspect_text("https://www.youtube.com/watch?v=123", 35, &info),
+                "reject plain URL as invalid cookie text");
+    ASSERT_TRUE(!ant_cookie_inspect_text("", 0, &info), "reject empty cookie text");
+
+    /* 4. Multi-site merge & deduplication into temp file */
+    wchar_t tmp_dir[MAX_PATH] = {0}, dest_path[MAX_PATH] = {0};
+    GetTempPathW(MAX_PATH, tmp_dir);
+    swprintf(dest_path, MAX_PATH, L"%lsantget_cookie_test_%lu.txt", tmp_dir, (unsigned long)GetCurrentProcessId());
+    DeleteFileW(dest_path);
+
+    AntCookieInspection after;
+    wchar_t err[128] = {0};
+    ASSERT_TRUE(ant_cookie_import_text_to_file(json_cookies, strlen(json_cookies), dest_path,
+                                               true, &after, err, 128),
+                "import JSON cookies to Netscape file");
+    ASSERT_TRUE(after.total_entries == 2 && after.has_youtube && after.has_douyin,
+                "first import has youtube + douyin");
+
+    /* Verify file on disk parses back as Netscape */
+    ASSERT_TRUE(ant_cookie_inspect_file(dest_path, &info) &&
+                info.format == ANT_COOKIE_FMT_NETSCAPE && info.total_entries == 2,
+                "written file re-inspects as canonical Netscape");
+
+    /* Merge Bilibili + updated youtube HSID without duplicating keys */
+    const char *more_netscape =
+        "#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t4102444800\tHSID\tupdated_v1\r\n"
+        ".bilibili.com\tTRUE\t/\tFALSE\t4102444800\tSESSDATA\tbili_cookie\r\n";
+    ASSERT_TRUE(ant_cookie_import_text_to_file(more_netscape, strlen(more_netscape), dest_path,
+                                               true, &after, err, 128),
+                "merge additional Netscape cookies");
+    ASSERT_TRUE(after.total_entries == 3 && after.has_youtube && after.has_douyin && after.has_bilibili,
+                "merge updated HSID in-place (3 unique entries) and preserved douyin + added bilibili");
+
+    /* Non-merge overwrite replaces instead of merging */
+    ASSERT_TRUE(ant_cookie_import_text_to_file(more_netscape, strlen(more_netscape), dest_path,
+                                               false, &after, err, 128),
+                "overwrite mode replaces previous cookies");
+    ASSERT_TRUE(after.total_entries == 2 && !after.has_douyin,
+                "overwrite replaced old cookies");
+    DeleteFileW(dest_path);
+
+    /* 5. Windows Chromium DB lock & DPAPI error classification */
+    AntMediaErrorCode ec = ANT_MERR_OK;
+    wchar_t emsg[256];
+    ant_media_classify_error("ERROR: Could not copy Chrome cookie database", &ec, emsg, 256);
+    ASSERT_TRUE(ec == ANT_MERR_COOKIE_BROWSER_FAIL, "classify Chrome cookie DB lock");
+    ant_media_classify_error("WARNING: Failed to decrypt with DPAPI", &ec, emsg, 256);
+    ASSERT_TRUE(ec == ANT_MERR_COOKIE_BROWSER_FAIL, "classify DPAPI decryption failure");
+    ant_media_classify_error("ERROR: App-Bound Encryption prevents cookie decryption", &ec, emsg, 256);
+    ASSERT_TRUE(ec == ANT_MERR_COOKIE_BROWSER_FAIL, "classify App-Bound Encryption failure");
+}
+
+static int run_ytdlp_mock_cli(const char *mode, const char *mock_tool_u8, const char *url_u8, const char *dir_u8) {
+    ant_engine_init();
+    AntSidecarConfig cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    ant_utf8_to_wide(mock_tool_u8, cfg.custom_paths[ANT_TOOL_YTDLP], MAX_PATH);
+    ant_sidecar_configure(&cfg);
+
+    wchar_t wurl[ANT_MAX_URL];
+    ant_utf8_to_wide(url_u8, wurl, ANT_MAX_URL);
+
+    if (strcmp(mode, "--ytdlp-mock-probe") == 0) {
+        AntMediaProbeResult pr;
+        bool ok = ant_media_probe(wurl, false, NULL, &pr);
+        if (!ok) {
+            fprintf(stderr, "Mock probe failed: code=%d msg=%ls\n", pr.err_code, pr.err_msg);
+            ant_media_probe_free(&pr);
+            ant_engine_shutdown();
+            return 1;
+        }
+        printf("KIND=%d QUALS=%d ENTRIES=%d LIVE=%d TITLE=%ls TOP=%ls:%llu\n",
+               (int)pr.kind, pr.quality_count, pr.entry_count, pr.is_live ? 1 : 0,
+               pr.title,
+               pr.quality_count > 0 ? pr.qualities[0].label : L"-",
+               (unsigned long long)(pr.quality_count > 0 ? pr.qualities[0].est_bytes : 0));
+        ant_media_probe_free(&pr);
+        ant_engine_shutdown();
+        return 0;
+    }
+
+    wchar_t wdir[MAX_PATH];
+    ant_utf8_to_wide(dir_u8, wdir, MAX_PATH);
+    AntTask *t = ant_task_create(1, wurl, wdir, L"mock_video.mp4", 4, 0, NULL);
+    if (strcmp(mode, "--ytdlp-mock-live") == 0) {
+        t->is_live = true;
+    } else {
+        ant_wstrcpy(t->format_selector, 128, L"bv*[height<=1080]+ba/b");
+    }
+    ant_engine_start_task(t);
+
+    ULONGLONG start = GetTickCount64();
+    bool stopped = false;
+    while (GetTickCount64() - start < 20000) {
+        AntTaskSnapshot snap;
+        ant_task_capture_snapshot(t, &snap);
+        if (t->is_live && !stopped && snap.status == TASK_RECORDING && (GetTickCount64() - start) >= 800) {
+            ant_engine_stop_and_save_task(t);
+            stopped = true;
+        }
+        if (snap.status == TASK_COMPLETED || snap.status == TASK_ERROR) break;
+        Sleep(100);
+    }
+
+    ant_engine_stop_and_wait(t);
+    int rc = (t->status == TASK_COMPLETED) ? 0 : 1;
+    if (rc == 0) printf("SAVED=%ls BYTES=%llu\n", t->full_path, (unsigned long long)t->total_size);
+    else fprintf(stderr, "Mock dl failed: status=%d err=%ls\n", t->status, t->error_msg);
+    ant_task_destroy(t);
+    ant_engine_shutdown();
+    return rc;
+}
+
 int main(int argc, char **argv) {
     if (argc >= 4 && strcmp(argv[1], "--download") == 0) {
         int threads = (argc >= 5) ? atoi(argv[4]) : 8;
@@ -1315,6 +1753,22 @@ int main(int argc, char **argv) {
     }
     if (argc >= 5 && strcmp(argv[1], "--test-update") == 0) {
         return run_update_cli(argv[2], argv[3], argv[4]);
+    }
+    if (argc >= 3 && strcmp(argv[1], "--hls-probe") == 0) {
+        return run_hls_probe_cli(argv[2]);
+    }
+    if (argc >= 4 && strcmp(argv[1], "--hls-download") == 0) {
+        int threads = (argc >= 5) ? atoi(argv[4]) : 4;
+        return run_download_cli(argv[2], argv[3], threads, false);
+    }
+    if (argc >= 4 && strcmp(argv[1], "--hls-live") == 0) {
+        int rec_ms = (argc >= 5) ? atoi(argv[4]) : 1500;
+        return run_hls_live_cli(argv[2], argv[3], rec_ms);
+    }
+    if (argc >= 4 && (strcmp(argv[1], "--ytdlp-mock-probe") == 0 ||
+                      strcmp(argv[1], "--ytdlp-mock-dl") == 0 ||
+                      strcmp(argv[1], "--ytdlp-mock-live") == 0)) {
+        return run_ytdlp_mock_cli(argv[1], argv[2], argv[3], argc >= 5 ? argv[4] : ".");
     }
 
     test_crc32();
@@ -1333,6 +1787,10 @@ int main(int argc, char **argv) {
     test_task_manager_and_rpc();
     test_ipc_pipe_loopback();
     test_mcp_protocol();
+    test_json_and_media_detect();
+    test_m3u8_parser_and_aes();
+    test_media_probe_and_ytdlp_parsers();
+    test_cookie_util_and_errors();
 
     printf("Unit tests finished: %d passed, %d failed\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;

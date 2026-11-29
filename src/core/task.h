@@ -13,7 +13,8 @@ typedef enum {
     TASK_PAUSING     = 3,
     TASK_PAUSED      = 4,
     TASK_COMPLETED   = 5,
-    TASK_ERROR       = 6
+    TASK_ERROR       = 6,
+    TASK_RECORDING   = 7
 } AntTaskStatus;
 
 typedef enum {
@@ -85,7 +86,20 @@ typedef struct AntTask {
     AntTaskStatus status;
     wchar_t error_msg[256];
 
+    /* Media / HLS / yt-dlp / Live recording options & runtime stats */
+    wchar_t  format_selector[128];     /* yt-dlp -f selector (empty = auto best) */
+    bool     audio_only;
+    wchar_t  hls_variant_url[ANT_MAX_URL]; /* Selected HLS media playlist URL */
+    wchar_t  hls_audio_url[ANT_MAX_URL];   /* Optional separate HLS audio playlist URL */
+    uint32_t playlist_item;            /* 1-based playlist item index (0 = none) */
+    bool     is_live;                  /* True when recording a live stream */
+    uint32_t record_max_secs;          /* 0 = unlimited, >0 = auto stop-and-save */
+    uint64_t recorded_secs;            /* Live elapsed recording seconds */
+    uint64_t recorded_bytes;           /* Live recorded bytes (when total_size==0) */
+    wchar_t  info_json_path[MAX_PATH]; /* Optional cached yt-dlp info.json */
+
     volatile LONG cancel_flag;
+    volatile LONG stop_save_flag;      /* Set by stop-and-save for live recordings */
     CRITICAL_SECTION lock;
     HANDLE hControlThread;
     HINTERNET hProbeRequest;  /* guarded by task->lock (HTTP plugin) */
@@ -134,6 +148,9 @@ typedef struct {
     uint64_t speed_limit_bps;
 
     AntTaskStatus status;
+    bool is_live;
+    uint32_t record_max_secs;
+    uint64_t recorded_secs;
     double total_speed_bps;
     double peak_speed_bps;
     uint64_t eta_seconds;

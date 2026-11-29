@@ -11,14 +11,18 @@ typedef enum {
     ANT_PROTO_HTTP    = 1,  /* http://, https:// */
     ANT_PROTO_ED2K    = 2,  /* ed2k:// (eDonkey / eMule P2P) */
     ANT_PROTO_BT      = 3,  /* magnet:?, .torrent (reserved for BitTorrent plugin) */
-    ANT_PROTO_FTP     = 4   /* ftp:// (reserved) */
+    ANT_PROTO_FTP     = 4,  /* ftp:// (reserved) */
+    ANT_PROTO_HLS     = 5,  /* .m3u8 / HLS streaming (VOD + Live) */
+    ANT_PROTO_YTDLP   = 6   /* Video platforms via external yt-dlp sidecar */
 } AntProtocolId;
 
 /* Capability bitmask advertised by each protocol plugin */
-#define ANT_PROTO_CAP_RANGE       (1U << 0) /* Byte-range resume / segmented download */
-#define ANT_PROTO_CAP_P2P         (1U << 1) /* Peer-to-peer multi-source swarm */
-#define ANT_PROTO_CAP_HASH_VERIFY (1U << 2) /* Built-in cryptographic hash check (MD4/SHA1/etc.) */
-#define ANT_PROTO_CAP_MULTI_FILE  (1U << 3) /* Multi-file payload (e.g. BitTorrent) */
+#define ANT_PROTO_CAP_RANGE          (1U << 0) /* Byte-range resume / segmented download */
+#define ANT_PROTO_CAP_P2P            (1U << 1) /* Peer-to-peer multi-source swarm */
+#define ANT_PROTO_CAP_HASH_VERIFY    (1U << 2) /* Built-in cryptographic hash check (MD4/SHA1/etc.) */
+#define ANT_PROTO_CAP_MULTI_FILE     (1U << 3) /* Multi-file payload (e.g. BitTorrent) */
+#define ANT_PROTO_CAP_LIVE_RECORD    (1U << 4) /* Supports live stream recording & stop-and-save */
+#define ANT_PROTO_CAP_QUALITY_SELECT (1U << 5) /* Supports pre-download quality/format selection */
 
 typedef struct {
     AntProtocolId protocol;
@@ -57,6 +61,9 @@ typedef struct AntProtocolHandler {
     void (*run_task)(struct AntTask *task, const AntEngineCallbacks *cb);
     void (*abort_task)(struct AntTask *task);
 
+    /* Optional graceful stop-and-save for live recordings */
+    bool (*stop_and_save)(struct AntTask *task);
+
     /* Optional cleanup of task->proto_ctx when AntTask is destroyed */
     void (*cleanup_task_state)(struct AntTask *task);
 } AntProtocolHandler;
@@ -75,8 +82,10 @@ const wchar_t *ant_protocol_display_name(AntProtocolId id);
 int ant_protocol_count(void);
 const AntProtocolHandler *ant_protocol_get_at(int index);
 
-/* Built-in protocol handlers (new protocols like BT simply add ant_proto_bt_handler()) */
+/* Built-in protocol handlers */
 const AntProtocolHandler *ant_proto_http_handler(void);
 const AntProtocolHandler *ant_proto_ed2k_handler(void);
+const AntProtocolHandler *ant_proto_hls_handler(void);
+const AntProtocolHandler *ant_proto_ytdlp_handler(void);
 
 #endif /* ANT_PROTOCOL_H */

@@ -31,7 +31,8 @@ static AntTask *tm_find_locked(AntTaskManager *mgr, uint32_t id, int *out_idx) {
 static bool tm_status_matches_category(AntTaskStatus st, AntCategory cat) {
     switch (cat) {
         case CAT_ALL:         return true;
-        case CAT_DOWNLOADING: return (st == TASK_DOWNLOADING || st == TASK_PROBING || st == TASK_QUEUED);
+        case CAT_DOWNLOADING: return (st == TASK_DOWNLOADING || st == TASK_PROBING ||
+                                      st == TASK_QUEUED || st == TASK_RECORDING);
         case CAT_PAUSED:      return (st == TASK_PAUSED || st == TASK_PAUSING);
         case CAT_COMPLETED:   return (st == TASK_COMPLETED);
         case CAT_ERROR:       return (st == TASK_ERROR);
@@ -46,6 +47,7 @@ void ant_tm_load_settings(AntSettings *out) {
     out->basket_visible = true;
     out->basket_topmost = true;
     out->clipboard_monitor = true;
+    out->clipboard_monitor_media = true;
     out->show_splash = true;
     out->auto_check_update = true;
     out->skip_update_version[0] = L'\0';
@@ -83,6 +85,7 @@ void ant_tm_load_settings(AntSettings *out) {
     }
 
     out->clipboard_monitor = GetPrivateProfileIntW(L"Clipboard", L"Enabled", 1, ini) != 0;
+    out->clipboard_monitor_media = GetPrivateProfileIntW(L"Clipboard", L"MonitorMediaUrls", 1, ini) != 0;
     wchar_t buf[512];
     GetPrivateProfileStringW(L"Clipboard", L"Extensions", L"__ANT_DEFAULT__", buf, 512, ini);
     if (wcscmp(buf, L"__ANT_DEFAULT__") == 0) {
@@ -90,6 +93,19 @@ void ant_tm_load_settings(AntSettings *out) {
     } else {
         ant_wstrcpy(out->clipboard_exts, 512, buf);
     }
+
+    GetPrivateProfileStringW(L"Media", L"YtDlpPath", L"", out->media_cfg.custom_paths[ANT_TOOL_YTDLP], MAX_PATH, ini);
+    GetPrivateProfileStringW(L"Media", L"FfmpegPath", L"", out->media_cfg.custom_paths[ANT_TOOL_FFMPEG], MAX_PATH, ini);
+    GetPrivateProfileStringW(L"Media", L"DenoPath", L"", out->media_cfg.custom_paths[ANT_TOOL_DENO], MAX_PATH, ini);
+    int pmode = (int)GetPrivateProfileIntW(L"Media", L"ProxyMode", 0, ini);
+    if (pmode < 0 || pmode > 2) pmode = 0;
+    out->media_cfg.proxy_mode = (AntProxyMode)pmode;
+    GetPrivateProfileStringW(L"Media", L"ProxyUrl", L"", out->media_cfg.proxy_url, 256, ini);
+    int cmode = (int)GetPrivateProfileIntW(L"Media", L"CookieMode", 0, ini);
+    if (cmode < 0 || cmode > 4) cmode = 0;
+    out->media_cfg.cookie_mode = (AntCookieMode)cmode;
+    GetPrivateProfileStringW(L"Media", L"CookieFile", L"", out->media_cfg.cookie_file, MAX_PATH, ini);
+    ant_sidecar_configure(&out->media_cfg);
 
     out->auto_check_update = GetPrivateProfileIntW(L"Update", L"AutoCheck", 1, ini) != 0;
     GetPrivateProfileStringW(L"Update", L"SkipVersion", L"", out->skip_update_version, 64, ini);
@@ -111,7 +127,19 @@ void ant_tm_save_settings(const AntSettings *s) {
     WritePrivateProfileStringW(L"UI", L"Language", ant_i18n_lang_code(s->lang), ini);
 
     WritePrivateProfileStringW(L"Clipboard", L"Enabled", s->clipboard_monitor ? L"1" : L"0", ini);
+    WritePrivateProfileStringW(L"Clipboard", L"MonitorMediaUrls", s->clipboard_monitor_media ? L"1" : L"0", ini);
     WritePrivateProfileStringW(L"Clipboard", L"Extensions", s->clipboard_exts, ini);
+
+    WritePrivateProfileStringW(L"Media", L"YtDlpPath", s->media_cfg.custom_paths[ANT_TOOL_YTDLP], ini);
+    WritePrivateProfileStringW(L"Media", L"FfmpegPath", s->media_cfg.custom_paths[ANT_TOOL_FFMPEG], ini);
+    WritePrivateProfileStringW(L"Media", L"DenoPath", s->media_cfg.custom_paths[ANT_TOOL_DENO], ini);
+    swprintf(num, 32, L"%d", (int)s->media_cfg.proxy_mode);
+    WritePrivateProfileStringW(L"Media", L"ProxyMode", num, ini);
+    WritePrivateProfileStringW(L"Media", L"ProxyUrl", s->media_cfg.proxy_url, ini);
+    swprintf(num, 32, L"%d", (int)s->media_cfg.cookie_mode);
+    WritePrivateProfileStringW(L"Media", L"CookieMode", num, ini);
+    WritePrivateProfileStringW(L"Media", L"CookieFile", s->media_cfg.cookie_file, ini);
+    ant_sidecar_configure(&s->media_cfg);
 
     WritePrivateProfileStringW(L"Update", L"AutoCheck", s->auto_check_update ? L"1" : L"0", ini);
     WritePrivateProfileStringW(L"Update", L"SkipVersion", s->skip_update_version, ini);
@@ -172,14 +200,34 @@ void ant_tm_shutdown(AntTaskManager *mgr) {
     AntTask *local_tasks[ANT_MAX_TASKS];
     int count = 0;
 
-    /* Pause all active tasks simultaneously first for instant shutdown */
+    /* Gracefully save active live recordings before pausing regular downloads */
     EnterCriticalSection(&mgr->lock);
     count = mgr->task_count;
+    bool any_live = false;
     for (int i = 0; i < count; i++) {
         local_tasks[i] = mgr->tasks[i];
-        ant_engine_pause_task(local_tasks[i]);
+        if (local_tasks[i] && local_tasks[i]->status == TASK_RECORDING) {
+            ant_engine_stop_and_save_task(local_tasks[i]);
+            any_live = true;
+        } else {
+            ant_engine_pause_task(local_tasks[i]);
+        }
     }
     LeaveCriticalSection(&mgr->lock);
+
+    if (any_live) {
+        for (int wait = 0; wait < 40; wait++) {
+            bool still = false;
+            for (int i = 0; i < count; i++) {
+                if (local_tasks[i] && local_tasks[i]->status == TASK_RECORDING) {
+                    still = true;
+                    break;
+                }
+            }
+            if (!still) break;
+            Sleep(100);
+        }
+    }
 
     /* Wait for all coordinator/worker threads outside mgr->lock */
     for (int i = 0; i < count; i++) {
@@ -224,6 +272,7 @@ void ant_tm_set_settings(AntTaskManager *mgr, const AntSettings *settings, bool 
     EnterCriticalSection(&mgr->lock);
     mgr->settings = copy;
     ant_i18n_set_lang(copy.lang);
+    ant_sidecar_configure(&copy.media_cfg);
     if (persist) {
         ant_tm_save_settings(&mgr->settings);
     }
@@ -231,16 +280,13 @@ void ant_tm_set_settings(AntTaskManager *mgr, const AntSettings *settings, bool 
     tm_notify_change(mgr, 0);
 }
 
-bool ant_tm_add_task(AntTaskManager *mgr,
-                     const wchar_t *url,
-                     const wchar_t *save_dir,
-                     const wchar_t *filename,
-                     int threads,
-                     uint64_t speed_limit_bps,
-                     bool auto_start,
-                     AntTaskSnapshot *out_snap) {
-    if (!mgr || !mgr->initialized || !url || !url[0]) return false;
-    if (!ant_protocol_is_supported_uri(url)) return false;
+bool ant_tm_add_media_task(AntTaskManager *mgr,
+                           const AntMediaTaskSpec *spec,
+                           AntTaskSnapshot *out_snap) {
+    if (!mgr || !mgr->initialized || !spec || !spec->url[0]) return false;
+    if (spec->force_protocol == ANT_PROTO_UNKNOWN && !ant_protocol_is_supported_uri(spec->url)) {
+        return false;
+    }
 
     EnterCriticalSection(&mgr->lock);
     if (mgr->task_count >= ANT_MAX_TASKS) {
@@ -249,24 +295,41 @@ bool ant_tm_add_task(AntTaskManager *mgr,
     }
 
     wchar_t eff_dir[MAX_PATH];
-    if (save_dir && save_dir[0]) {
-        ant_wstrcpy(eff_dir, MAX_PATH, save_dir);
+    if (spec->save_dir[0]) {
+        ant_wstrcpy(eff_dir, MAX_PATH, spec->save_dir);
     } else if (mgr->settings.save_dir[0]) {
         ant_wstrcpy(eff_dir, MAX_PATH, mgr->settings.save_dir);
     } else {
         ant_storage_get_default_download_dir(eff_dir, MAX_PATH);
     }
 
-    int eff_threads = (threads > 0) ? threads : mgr->settings.default_threads;
+    int eff_threads = (spec->threads > 0) ? spec->threads : mgr->settings.default_threads;
     if (eff_threads < 1) eff_threads = 1;
     if (eff_threads > ANT_MAX_THREADS) eff_threads = ANT_MAX_THREADS;
 
     uint32_t id = mgr->next_task_id++;
-    AntTask *t = ant_task_create(id, url, eff_dir, filename, eff_threads, speed_limit_bps, mgr->notify_hwnd);
+    AntTask *t = ant_task_create(id, spec->url, eff_dir,
+                                 spec->filename[0] ? spec->filename : NULL,
+                                 eff_threads, spec->speed_limit_bps, mgr->notify_hwnd);
     if (!t) {
         LeaveCriticalSection(&mgr->lock);
         return false;
     }
+
+    if (spec->force_protocol != ANT_PROTO_UNKNOWN) {
+        t->protocol = spec->force_protocol;
+    }
+    ant_wstrcpy(t->format_selector, 128, spec->format_selector);
+    t->audio_only = spec->audio_only;
+    ant_wstrcpy(t->hls_variant_url, ANT_MAX_URL, spec->hls_variant_url);
+    ant_wstrcpy(t->hls_audio_url, ANT_MAX_URL, spec->hls_audio_url);
+    t->playlist_item = spec->playlist_item;
+    t->is_live = spec->is_live;
+    t->record_max_secs = spec->record_max_secs;
+    if (spec->est_total_size > 0 && !spec->is_live) {
+        t->total_size = spec->est_total_size;
+    }
+    ant_wstrcpy(t->info_json_path, MAX_PATH, spec->info_json_path);
 
     mgr->tasks[mgr->task_count++] = t;
     if (mgr->persist_tasks) {
@@ -275,7 +338,7 @@ bool ant_tm_add_task(AntTaskManager *mgr,
         ant_storage_save_task_list(mgr->tasks, mgr->task_count);
     }
 
-    if (auto_start) {
+    if (spec->auto_start) {
         ant_engine_start_task(t);
     }
     if (out_snap) {
@@ -287,6 +350,26 @@ bool ant_tm_add_task(AntTaskManager *mgr,
     return true;
 }
 
+bool ant_tm_add_task(AntTaskManager *mgr,
+                     const wchar_t *url,
+                     const wchar_t *save_dir,
+                     const wchar_t *filename,
+                     int threads,
+                     uint64_t speed_limit_bps,
+                     bool auto_start,
+                     AntTaskSnapshot *out_snap) {
+    if (!url || !url[0]) return false;
+    AntMediaTaskSpec spec;
+    memset(&spec, 0, sizeof(spec));
+    ant_wstrcpy(spec.url, ANT_MAX_URL, url);
+    if (save_dir) ant_wstrcpy(spec.save_dir, MAX_PATH, save_dir);
+    if (filename) ant_wstrcpy(spec.filename, MAX_PATH, filename);
+    spec.threads = threads;
+    spec.speed_limit_bps = speed_limit_bps;
+    spec.auto_start = auto_start;
+    return ant_tm_add_media_task(mgr, &spec, out_snap);
+}
+
 bool ant_tm_start_task(AntTaskManager *mgr, uint32_t id) {
     if (!mgr || !mgr->initialized) return false;
     EnterCriticalSection(&mgr->lock);
@@ -294,7 +377,8 @@ bool ant_tm_start_task(AntTaskManager *mgr, uint32_t id) {
     bool ok = false;
     if (t) {
         ok = true;
-        if (t->status != TASK_DOWNLOADING && t->status != TASK_PROBING && t->status != TASK_COMPLETED) {
+        if (t->status != TASK_DOWNLOADING && t->status != TASK_PROBING &&
+            t->status != TASK_COMPLETED && t->status != TASK_RECORDING) {
             ant_engine_start_task(t);
         }
     }
@@ -310,6 +394,19 @@ bool ant_tm_pause_task(AntTaskManager *mgr, uint32_t id) {
     bool ok = (t != NULL);
     if (t) {
         ant_engine_pause_task(t);
+    }
+    LeaveCriticalSection(&mgr->lock);
+    if (ok) tm_notify_change(mgr, id);
+    return ok;
+}
+
+bool ant_tm_stop_and_save_task(AntTaskManager *mgr, uint32_t id) {
+    if (!mgr || !mgr->initialized) return false;
+    EnterCriticalSection(&mgr->lock);
+    AntTask *t = tm_find_locked(mgr, id, NULL);
+    bool ok = (t != NULL && t->status == TASK_RECORDING);
+    if (ok) {
+        ant_engine_stop_and_save_task(t);
     }
     LeaveCriticalSection(&mgr->lock);
     if (ok) tm_notify_change(mgr, id);
@@ -549,12 +646,14 @@ void ant_tm_get_global_stats(AntTaskManager *mgr, AntGlobalStats *out) {
         if (!t) continue;
         EnterCriticalSection(&t->lock);
         AntTaskStatus st = t->status;
-        if (st == TASK_DOWNLOADING || st == TASK_PROBING || st == TASK_QUEUED) {
+        if (st == TASK_DOWNLOADING || st == TASK_PROBING || st == TASK_QUEUED || st == TASK_RECORDING) {
             out->downloading_count++;
-            if (st == TASK_DOWNLOADING || st == TASK_PROBING) {
+            if (st == TASK_DOWNLOADING || st == TASK_PROBING || st == TASK_RECORDING) {
                 out->active_count++;
                 out->total_bps += ant_speed_meter_get_bps(&t->total_speed);
-                active_done += ant_task_calc_downloaded_locked(t);
+                active_done += (st == TASK_RECORDING && t->recorded_bytes > 0)
+                                   ? t->recorded_bytes
+                                   : ant_task_calc_downloaded_locked(t);
                 active_total += t->total_size;
             }
         } else if (st == TASK_PAUSED || st == TASK_PAUSING) {

@@ -10,8 +10,8 @@ CFLAGS  := -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter \
 
 LDFLAGS     := -mwindows -municode -static-libgcc
 CLI_LDFLAGS := -municode -static-libgcc
-LIBS        := -lwinhttp -lws2_32 -lcomctl32 -lcomdlg32 -lshell32 -lole32 -luuid -lgdi32 -lgdiplus -luser32 -ladvapi32 -lshlwapi
-CORE_LIBS   := -lwinhttp -lws2_32 -lshlwapi -lshell32 -ladvapi32 -luser32
+LIBS        := -lwinhttp -lws2_32 -lbcrypt -lcomctl32 -lcomdlg32 -lshell32 -lole32 -luuid -lgdi32 -lgdiplus -luser32 -ladvapi32 -lshlwapi
+CORE_LIBS   := -lwinhttp -lws2_32 -lbcrypt -lshlwapi -lshell32 -ladvapi32 -luser32
 
 CORE_SRCS := \
 	src/util/crc32.c \
@@ -19,6 +19,9 @@ CORE_SRCS := \
 	src/util/sha256.c \
 	src/util/ed2k_link.c \
 	src/util/url_parser.c \
+	src/util/cookie_util.c \
+	src/util/media_detect.c \
+	src/util/m3u8_parser.c \
 	src/util/ring_log.c \
 	src/util/i18n.c \
 	src/util/json.c \
@@ -27,8 +30,12 @@ CORE_SRCS := \
 	src/core/storage.c \
 	src/core/protocol.c \
 	src/core/http_client.c \
+	src/core/sidecar.c \
+	src/core/media_probe.c \
 	src/core/proto_http.c \
 	src/core/proto_ed2k.c \
+	src/core/proto_hls.c \
+	src/core/proto_ytdlp.c \
 	src/core/engine.c \
 	src/core/updater.c \
 	src/core/task_manager.c \
@@ -48,6 +55,7 @@ UI_SRCS := \
 	src/ui/log_panel.c \
 	src/ui/new_task_dlg.c \
 	src/ui/settings_dlg.c \
+	src/ui/cookie_guide_dlg.c \
 	src/ui/about_dlg.c \
 	src/ui/update_dlg.c \
 	src/ui/splash_wnd.c \

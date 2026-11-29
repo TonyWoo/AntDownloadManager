@@ -2,20 +2,44 @@
 #define ANT_TASK_MANAGER_H
 
 #include "core/task.h"
+#include "core/sidecar.h"
 #include "util/i18n.h"
 
 typedef struct {
-    wchar_t save_dir[MAX_PATH];
-    int     default_threads;
-    bool    basket_visible;
-    bool    basket_topmost;
-    bool    clipboard_monitor;
-    wchar_t clipboard_exts[512];
-    bool    show_splash;
-    bool    auto_check_update;
-    wchar_t skip_update_version[64];
-    AntLang lang;
+    wchar_t          save_dir[MAX_PATH];
+    int              default_threads;
+    bool             basket_visible;
+    bool             basket_topmost;
+    bool             clipboard_monitor;
+    bool             clipboard_monitor_media;
+    wchar_t          clipboard_exts[512];
+    AntSidecarConfig media_cfg;
+    bool             show_splash;
+    bool             auto_check_update;
+    wchar_t          skip_update_version[64];
+    AntLang          lang;
 } AntSettings;
+
+typedef struct {
+    wchar_t       url[ANT_MAX_URL];
+    wchar_t       save_dir[MAX_PATH];
+    wchar_t       filename[MAX_PATH];
+    int           threads;
+    uint64_t      speed_limit_bps;
+    bool          auto_start;
+
+    /* Optional media / HLS / yt-dlp / live recording fields */
+    AntProtocolId force_protocol;
+    wchar_t       format_selector[128];
+    bool          audio_only;
+    wchar_t       hls_variant_url[ANT_MAX_URL];
+    wchar_t       hls_audio_url[ANT_MAX_URL];
+    uint32_t      playlist_item;
+    bool          is_live;
+    uint32_t      record_max_secs;
+    uint64_t      est_total_size;
+    wchar_t       info_json_path[MAX_PATH];
+} AntMediaTaskSpec;
 
 typedef struct {
     bool          ok;
@@ -82,9 +106,13 @@ bool ant_tm_add_task(AntTaskManager *mgr,
                      uint64_t speed_limit_bps,
                      bool auto_start,
                      AntTaskSnapshot *out_snap);
+bool ant_tm_add_media_task(AntTaskManager *mgr,
+                           const AntMediaTaskSpec *spec,
+                           AntTaskSnapshot *out_snap);
 
 bool ant_tm_start_task(AntTaskManager *mgr, uint32_t id);
 bool ant_tm_pause_task(AntTaskManager *mgr, uint32_t id);
+bool ant_tm_stop_and_save_task(AntTaskManager *mgr, uint32_t id);
 bool ant_tm_restart_task(AntTaskManager *mgr, uint32_t id);
 bool ant_tm_remove_task(AntTaskManager *mgr, uint32_t id, bool delete_files);
 int  ant_tm_start_all(AntTaskManager *mgr);

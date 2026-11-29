@@ -10,28 +10,33 @@ AntApp g_app;
 
 static void copy_settings_to_app(const AntSettings *s) {
     ant_wstrcpy(g_app.last_save_dir, MAX_PATH, s->save_dir);
-    g_app.last_thread_count = s->default_threads;
-    g_app.basket_visible    = s->basket_visible;
-    g_app.basket_topmost    = s->basket_topmost;
-    g_app.clipboard_monitor = s->clipboard_monitor;
+    g_app.last_thread_count     = s->default_threads;
+    g_app.basket_visible        = s->basket_visible;
+    g_app.basket_topmost        = s->basket_topmost;
+    g_app.clipboard_monitor     = s->clipboard_monitor;
+    g_app.clipboard_monitor_media = s->clipboard_monitor_media;
     ant_wstrcpy(g_app.clipboard_exts, 512, s->clipboard_exts);
-    g_app.show_splash       = s->show_splash;
-    g_app.auto_check_update = s->auto_check_update;
+    g_app.media_cfg             = s->media_cfg;
+    g_app.show_splash           = s->show_splash;
+    g_app.auto_check_update     = s->auto_check_update;
     ant_wstrcpy(g_app.skip_update_version, 64, s->skip_update_version);
+    ant_sidecar_configure(&g_app.media_cfg);
 }
 
 static void copy_app_to_settings(AntSettings *s) {
     memset(s, 0, sizeof(*s));
     ant_wstrcpy(s->save_dir, MAX_PATH, g_app.last_save_dir);
-    s->default_threads   = g_app.last_thread_count;
-    s->basket_visible    = g_app.basket_visible;
-    s->basket_topmost    = g_app.basket_topmost;
-    s->clipboard_monitor = g_app.clipboard_monitor;
+    s->default_threads         = g_app.last_thread_count;
+    s->basket_visible          = g_app.basket_visible;
+    s->basket_topmost          = g_app.basket_topmost;
+    s->clipboard_monitor       = g_app.clipboard_monitor;
+    s->clipboard_monitor_media = g_app.clipboard_monitor_media;
     ant_wstrcpy(s->clipboard_exts, 512, g_app.clipboard_exts);
-    s->show_splash       = g_app.show_splash;
-    s->auto_check_update = g_app.auto_check_update;
+    s->media_cfg               = g_app.media_cfg;
+    s->show_splash             = g_app.show_splash;
+    s->auto_check_update       = g_app.auto_check_update;
     ant_wstrcpy(s->skip_update_version, 64, g_app.skip_update_version);
-    s->lang              = ant_i18n_get_lang();
+    s->lang                    = ant_i18n_get_lang();
 }
 
 static void on_tm_changed(void *ctx, uint32_t task_id) {
@@ -79,6 +84,7 @@ void ant_app_init(HINSTANCE hInst) {
     g_app.basket_visible = true;
     g_app.basket_topmost = true;
     g_app.clipboard_monitor = true;
+    g_app.clipboard_monitor_media = true;
     g_app.show_splash = true;
     g_app.auto_check_update = true;
     g_app.current_category = CAT_ALL;
@@ -161,6 +167,16 @@ void ant_app_shutdown(void) {
     if (g_app.hFontMono) DeleteObject(g_app.hFontMono);
     if (g_app.hIconBig) DestroyIcon(g_app.hIconBig);
     if (g_app.hIconSmall) DestroyIcon(g_app.hIconSmall);
+}
+
+uint32_t ant_app_add_media_task(const AntMediaTaskSpec *spec) {
+    AntTaskSnapshot snap;
+    if (!ant_tm_add_media_task(&g_app.tm, spec, &snap)) {
+        return 0;
+    }
+    g_app.selected_task_id = snap.id;
+    ant_app_sync_settings_from_tm();
+    return snap.id;
 }
 
 uint32_t ant_app_add_task(const wchar_t *url, const wchar_t *save_dir,
